@@ -1,0 +1,261 @@
+# Screenshooter: implementation plan
+
+A Rust application for taking and annotating screenshots, modelled on KDE Spectacle.
+Windows comes first. Linux follows once the Windows version is complete.
+
+## 1. Confirmed decisions
+
+| Topic | Decision |
+|---|---|
+| UI toolkit | Slint |
+| Platforms | Windows first, then Linux |
+| Licence | GPL-3.0; Spectacle and Greenshot code may be ported |
+| `PrintScreen` | Freeze the screen, then select an area |
+| `Alt+PrintScreen` | Full screen: the monitor under the cursor |
+| `Ctrl+PrintScreen` | Active window |
+| After full-screen or window capture | Same overlay, with the area preselected |
+| Annotation | In the overlay, and in a separate editor window (`Ctrl+E`) |
+| After save, save as, copy, open with | Overlay closes; editor stays open |
+| `Ctrl+S` | Saves a timestamped PNG to `Pictures/Screenshots`; folder and name are configurable |
+| Configuration | Settings window backed by a TOML file |
+
+**Out of scope:** video recording, OCR, QR scanning, uploads and sharing, plugins, printing,
+scrolling capture, macOS.
+
+## 2. User flow
+
+```text
+tray app (idle)
+   | global hotkey
+   v
+capture all monitors -> overlay on every monitor (frozen image)
+                          |  select, adjust, annotate
+                          +- Ctrl+S        save       -> close
+                          +- Ctrl+Shift+S  save as    -> close (stays open if the dialog is cancelled)
+                          +- Ctrl+C        copy       -> close
+                          +- Open with     app picker -> close
+                          +- Esc           cancel     -> close
+                          +- Ctrl+E        editor window (annotations stay editable)
+                                              same save, save as, copy and open-with keys
+```
+
+### Overlay
+
+- The area outside the selection is darkened: 50% with a selection, 25% without (Spectacle's values).
+- Eight resize handles, a pixel-size label and a magnifier while `Shift` is held.
+- The toolbar sits next to the selection and always stays on screen.
+- Mouse: drag outside for a new selection, drag inside to move it, right-click to clear it.
+- Arrow keys move the selection; `Alt` resizes; `Shift` uses 1-pixel steps.
+- While an annotation tool is active, dragging inside the selection draws instead of moving it.
+
+### Editor (same tools as Spectacle)
+
+| Tool | Options |
+|---|---|
+| Crop | geometry, aspect ratio |
+| Select | move, resize, restyle or delete an existing annotation |
+| Freehand, Line, Arrow | stroke, shadow; `Shift` snaps |
+| Highlighter | stroke; `Shift` snaps |
+| Rectangle, Ellipse | stroke, fill, shadow; `Shift` constrains, `Ctrl` draws from the centre |
+| Pixelate, Blur | strength |
+| Text | font, colour, shadow |
+| Number | number, fill, font, shadow; increments automatically |
+
+It also has undo/redo and zoom. Each tool remembers its last settings.
+
+## 3. Hotkeys
+
+All of these are configurable.
+
+| Scope | Action | Default |
+|---|---|---|
+| Global | Select area | `PrintScreen` |
+| Global | Full screen | `Alt+PrintScreen` |
+| Global | Active window | `Ctrl+PrintScreen` |
+| Overlay and editor | Save | `Ctrl+S` |
+| Overlay and editor | Save as | `Ctrl+Shift+S` |
+| Overlay and editor | Copy image | `Ctrl+C` |
+| Overlay and editor | Open with | `Ctrl+O` (proposed) |
+| Overlay | Open editor | `Ctrl+E` |
+| Overlay | Cancel | `Esc` |
+| Overlay and editor | Undo / redo | `Ctrl+Z` / `Ctrl+Shift+Z` |
+
+The overlay and the editor share **one action dispatcher and one key map**. This is what
+guarantees that save and copy behave the same in both, which is the gap in Greenshot.
+
+The settings window records key presses, rejects duplicates and reports a global hotkey
+that another program already owns.
+
+## 4. Architecture
+
+One crate. Platform code is isolated behind a small trait.
+
+```text
+src/
+  main.rs            startup, single instance, tray
+  app.rs             state: idle -> overlay -> editor
+  actions.rs         save / save as / copy / open with / cancel (shared)
+  keymap.rs          hotkey parsing, matching, conflicts
+  config.rs          TOML load, save, defaults
+  geometry.rs        physical-pixel rectangles across monitors
+  selection.rs       selection and handle logic (no UI)
+  annotation/
+    document.rs      base image, items, crop
+    item.rs          annotation types and hit testing
+    history.rs       undo / redo
+    render.rs        rasterises to RGBA
+    effects.rs       blur, pixelate, shadow
+  export.rs          encoding, file names
+  platform/
+    mod.rs           Platform trait
+    windows.rs
+    linux.rs         phase 7
+ui/
+  overlay.slint  editor.slint  toolbar.slint  settings.slint
+```
+
+Principles:
+
+- **The document model does not know about Slint.** The overlay and editor are two views of
+  one document, so `Ctrl+E` just hands it over.
+- **One renderer** draws both the preview and the export, so the saved file matches the screen.
+- **All geometry is in physical pixels.** Conversion to logical units happens only at the UI edge.
+- The item being drawn is a separate small layer, so a 4K image is not re-uploaded on every
+  mouse move.
+
+### Dependencies
+
+Versions checked on 2026-12-31.
+
+| Need | Crate |
+|---|---|
+| UI, tray icon | `slint` 1.19 (`backend-winit`, `system-tray`) |
+| Win32 | `windows` 0.101 |
+| Global hotkeys | `global-hotkey` 0.11 |
+| Clipboard | `arboard` 3.7 |
+| File dialogs | `rfd` 0.18 |
+| Vector drawing | `tiny-skia` 0.12 |
+| Text layout | `cosmic-text` 0.19 |
+| Image encoding | `image` 0.25 |
+| Config | `serde`, `toml` |
+
+A minimal Slint window using the winit backend was cross-built from this Linux machine to
+`x86_64-pc-windows-gnu`. It has **not** been run on Windows.
+
+## 5. Windows implementation
+
+| Feature | API | Reference |
+|---|---|---|
+| Screen capture | `BitBlt` with `SRCCOPY \| CAPTUREBLT`, per monitor | Greenshot `GdiCaptureBackend.cs` |
+| Monitors | `EnumDisplayMonitors`, `MonitorFromPoint` | - |
+| Active window bounds | `GetForegroundWindow`, `DwmGetWindowAttribute(DWMWA_EXTENDED_FRAME_BOUNDS)` | Greenshot `WindowsGraphicsCaptureInterop.cs` |
+| Global hotkeys | `RegisterHotKey`; low-level hook only if this fails | Greenshot `HotkeyManager.cs` (uses a hook) |
+| Clipboard | PNG and `CF_DIBV5`, with retries while it is locked | Greenshot `ClipboardHelper.cs` |
+| Open with | temporary PNG and `SHOpenWithDialog` | - |
+| DPI | Per-Monitor V2 | - |
+| Autostart | `HKCU\...\CurrentVersion\Run` | - |
+
+Order matters: read the foreground window and capture the pixels **before** showing the overlay.
+
+## 6. Phases
+
+Each phase ends in something that can be checked on a real Windows machine.
+
+### Phase 0: prove the risky parts
+
+A throwaway prototype that answers:
+
+1. Can all three PrintScreen combinations be registered on Windows 10 and 11?
+2. Does a borderless, topmost Slint window cover each monitor at mixed DPI and take keyboard focus?
+3. How long from key press to visible overlay on a 4K monitor? Proposed target: under 200 ms.
+4. Does dragging a selection stay smooth at 4K?
+
+**Gate:** if Slint fails 2 or 4 and cannot be fixed, switch to egui, your pure-Rust fallback.
+Only the `ui/` layer would change.
+
+### Phase 1: capture and select
+
+Tray, single instance, global hotkeys, capture, overlay, selection, handles, keyboard control, magnifier.
+
+**Done when** all three hotkeys show the correct frozen area on a multi-monitor setup.
+
+### Phase 2: actions
+
+Save, save as, copy, open with and cancel, through the shared dispatcher. TOML config.
+
+**Done when** the image pastes correctly into Paint, Word and a browser, and every key works.
+*This is the first version usable every day.*
+
+### Phase 3: annotation core
+
+Document, renderer, undo/redo. Freehand, highlighter, line, arrow, rectangle and ellipse in the overlay.
+
+**Done when** the exported image matches the preview.
+
+### Phase 4: full editor
+
+Editor window, `Ctrl+E` handover, select, crop, text, number, blur, pixelate, shadows, zoom.
+
+**Done when** every tool in section 2 works and the shared keys behave as in the overlay.
+
+### Phase 5: settings
+
+Settings window: hotkey recorder, save folder, file name pattern, format, autostart.
+
+**Done when** changes apply without a restart and survive one.
+
+### Phase 6: Windows release
+
+Application icon, manifest, portable `.exe`, README, licence notices, Windows CI build.
+
+### Phase 7: Linux
+
+- X11: direct capture and global hotkeys.
+- Wayland: capture and shortcuts go through the XDG desktop portals (`ashpd`). The desktop may
+  ask for permission, and the user may have to confirm the shortcuts.
+- Wayland does not let applications position their own windows, so the overlay uses one
+  fullscreen window per monitor.
+
+## 7. Testing
+
+- **Unit tests:** selection geometry, monitors with negative coordinates, key parsing and
+  conflicts, undo/redo, file names, config defaults.
+- **Image comparison tests:** one per annotation tool, against stored reference images.
+- **Manual checklist on Windows:** 100/150/200% scaling, mixed DPI, a monitor left of the
+  primary, an elevated foreground window, a locked clipboard.
+
+Linux can build the Windows binary and run the platform-independent tests. Hotkeys, capture
+and overlay behaviour need a real Windows machine or VM.
+
+## 8. Risks
+
+| Risk | Mitigation |
+|---|---|
+| Windows 11 can assign `PrintScreen` to Snipping Tool | Detect it and explain how to turn it off; never change the setting silently |
+| Another tool owns the hotkey (Greenshot, OneDrive) | Show which hotkey failed and offer another |
+| A low-level hook misses keys when an elevated window has focus | Prefer `RegisterHotKey` |
+| File dialogs open behind the topmost overlay | Give the dialog the overlay as its parent window |
+| Text looks different while typing and after export | Draw it with the export renderer; use the Slint input only for editing |
+| GDI may return black for protected or exclusive-fullscreen content | Accept for now; add Windows Graphics Capture only if needed |
+
+## 9. Reused source code
+
+| Source | What to port | Licence |
+|---|---|---|
+| Spectacle `SelectionEditor.cpp`, `CaptureOverlay.qml` | selection and overlay behaviour | LGPL-2.0-or-later |
+| [KQuickImageEditor](https://invent.kde.org/libraries/kquickimageeditor) `src/annotations` | document, tools, history, tool defaults (`annotationconfig.kcfg`) | LGPL-2.0-or-later |
+| KQuickImageEditor `stackblur.cpp` | blur | BSD-2-Clause |
+| Greenshot | Win32 details listed in section 5 | GPL-3.0-or-later |
+
+Spectacle's annotation engine is in KQuickImageEditor, **not** in the local Spectacle checkout,
+so that repository is needed from phase 3. Ported files keep their original copyright notices.
+
+## 10. Still to confirm
+
+None of these blocks phase 0.
+
+1. `Ctrl+C` while text is selected in a text annotation: copy the text (proposed) or the image?
+2. Closing the editor with unsaved changes: ask first (proposed) or close silently?
+3. Start with Windows: off by default (proposed)?
+4. `Ctrl+O` for "Open with": acceptable?
+5. Which Windows machine or VM will be used for testing?
