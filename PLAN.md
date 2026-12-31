@@ -24,6 +24,8 @@ Windows comes first. Linux follows once the Windows version is complete.
 | Start with Windows | Off by default; hidden in portable mode |
 | Settings folder | The program's own folder if `config.toml` is there (portable mode), otherwise `%APPDATA%\Respectacle` |
 | Packaging | Two programs in one folder, capture and editor, sharing one library (from phase 4) |
+| Release | A zip on GitHub Releases, built when a version tag is pushed; portable by default, as it contains `config.toml` |
+| Icon | `ui/icon.svg`: selection corners with a white dot |
 | Drawing in the overlay | Anywhere on the screen, like Spectacle; clicking the active tool again returns to adjusting the selection |
 | Tool options in the overlay | Line width, line colour and fill colour; shadows follow in phase 4 |
 | Colours | A palette of ten and "More...", which opens the Windows colour dialog |
@@ -266,7 +268,15 @@ Editors that are already open keep the settings they started with.
 
 ### Phase 6: Windows release
 
-Application icon, manifest, portable `.exe`, README, licence notices, Windows CI build.
+Application icon, manifest, portable zip, README, licence notices, release build on GitHub.
+
+- `build.rs` embeds the files in `windows/` into both programs. `windows/icon.ico` was made from `ui/icon.svg`.
+- `scripts/package.sh` builds the zip, both locally and on GitHub.
+- `.github/workflows/release.yml` runs the tests and publishes the zip for a tag such as `v0.1.0`,
+  which must match the version in `Cargo.toml`.
+- `about.toml` and `about.hbs` define the list of third-party licences.
+
+**Done when** the zip published on GitHub works on Windows.
 
 ### Phase 7: Linux
 
