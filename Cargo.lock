@@ -3610,6 +3610,7 @@ dependencies = [
  "serde",
  "slint",
  "slint-build",
+ "tiny-skia 0.12.0",
  "toml",
  "windows 0.101.0",
 ]

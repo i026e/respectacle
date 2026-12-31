@@ -1,5 +1,6 @@
 use std::ffi::c_void;
 use std::path::Path;
+use std::sync::Mutex;
 
 use super::Pixels;
 use crate::geometry::{Point, Rect};
@@ -7,13 +8,14 @@ use slint::Rgba8Pixel;
 use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::winit_030::winit::window::Window;
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, ERROR_CANCELLED, GetLastError, HANDLE, HWND, LPARAM, POINT, RECT,
+    COLORREF, CloseHandle, ERROR_ALREADY_EXISTS, ERROR_CANCELLED, GetLastError, HANDLE, HWND, LPARAM, POINT, RECT,
 };
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::UI::Controls::Dialogs::{CC_ANYCOLOR, CC_FULLOPEN, CC_RGBINIT, CHOOSECOLORW, ChooseColorW};
 use windows::Win32::UI::Shell::{OAIF_EXEC, OPENASINFO, SHOpenWithDialog};
 use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow, GetCursorPos, GetForegroundWindow};
 use windows::core::{BOOL, HSTRING, PCWSTR, Result as WinResult, w};
@@ -194,6 +196,29 @@ pub fn open_with(file: &Path) -> Result<bool, String> {
     }
 }
 
+/// Lets the user choose any colour. The dialog stays above the owner and blocks it.
+pub fn choose_color(owner: WindowId, [r, g, b]: [u8; 3]) -> Option<[u8; 3]> {
+    /// The dialog's "Custom colors", kept until the program ends.
+    static CUSTOM: Mutex<[COLORREF; 16]> = Mutex::new([COLORREF(0xff_ffff); 16]);
+
+    let mut custom = CUSTOM.lock().unwrap_or_else(|e| e.into_inner());
+    let mut dialog = CHOOSECOLORW {
+        lStructSize: size_of::<CHOOSECOLORW>() as u32,
+        hwndOwner: HWND(owner.0 as *mut c_void),
+        rgbResult: COLORREF(u32::from_le_bytes([r, g, b, 0])),
+        lpCustColors: custom.as_mut_ptr(),
+        Flags: CC_ANYCOLOR | CC_FULLOPEN | CC_RGBINIT,
+        ..Default::default()
+    };
+    let chosen = unsafe { ChooseColorW(&mut dialog) }.as_bool();
+    let [r, g, b, _] = dialog.rgbResult.0.to_le_bytes();
+    chosen.then_some([r, g, b])
+}
+
+/// A window handle that can be given to another thread.
+#[derive(Clone, Copy)]
+pub struct WindowId(isize);
+
 pub struct OverlayWindow(HWND);
 
 impl OverlayWindow {
@@ -211,6 +236,10 @@ impl OverlayWindow {
     /// A cloaked window is drawn but not displayed.
     pub fn cloak(&self, on: bool) {
         self.set(DWMWA_CLOAK, on.into());
+    }
+
+    pub fn id(&self) -> WindowId {
+        WindowId(self.0.0 as isize)
     }
 
     fn set(&self, attribute: DWMWINDOWATTRIBUTE, value: i32) {

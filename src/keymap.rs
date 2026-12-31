@@ -15,6 +15,8 @@ impl Keymap {
             (&keys.copy, Action::Copy),
             (&keys.open_with, Action::OpenWith),
             (&keys.cancel, Action::Cancel),
+            (&keys.undo, Action::Undo),
+            (&keys.redo, Action::Redo),
         ];
         Self(keys.into_iter().filter_map(|(text, action)| Some((text.parse().ok()?, action))).collect())
     }

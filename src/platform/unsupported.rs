@@ -40,6 +40,13 @@ pub fn open_with(_: &Path) -> Result<bool, String> {
     Err("\"Open with\" is only supported on Windows so far.".into())
 }
 
+pub fn choose_color(_: WindowId, _: [u8; 3]) -> Option<[u8; 3]> {
+    None
+}
+
+#[derive(Clone, Copy)]
+pub struct WindowId;
+
 pub struct OverlayWindow;
 
 impl OverlayWindow {
@@ -48,4 +55,8 @@ impl OverlayWindow {
     }
 
     pub fn cloak(&self, _: bool) {}
+
+    pub fn id(&self) -> WindowId {
+        WindowId
+    }
 }

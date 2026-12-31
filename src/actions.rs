@@ -33,7 +33,8 @@ pub fn perform(action: Action, image: &RgbaImage, config: &Config) -> Result<boo
         }
         Action::Copy => copy(image).map(|()| true),
         Action::OpenWith => platform::open_with(&export::save_new(image, &temporary_folder(), &name)?),
-        Action::Cancel => Ok(true),
+        // Handled by the window itself
+        Action::Cancel | Action::Undo | Action::Redo => Ok(true),
     }
 }
 

@@ -1,5 +1,5 @@
-// Actions for a finished screenshot
-export enum Action { save, save-as, copy, open-with, cancel }
+// Everything a key or a button can do with a screenshot
+export enum Action { save, save-as, copy, open-with, cancel, undo, redo }
 
 component ActionButton inherits Rectangle {
     in property <image> icon;

@@ -19,6 +19,12 @@ Windows comes first. Linux follows once the Windows version is complete.
 | `Ctrl+S` | Saves a timestamped PNG to `Pictures/Screenshots`; folder and name are configurable |
 | Action with nothing selected | Uses all monitors, like Spectacle |
 | Configuration | Settings window backed by a TOML file |
+| Settings folder | The program's own folder if `config.toml` is there (portable mode), otherwise `%APPDATA%\Screenshooter` |
+| Packaging | Two programs in one folder, capture and editor, sharing one library (from phase 4) |
+| Drawing in the overlay | Anywhere on the screen, like Spectacle; clicking the active tool again returns to adjusting the selection |
+| Tool options in the overlay | Line width, line colour and fill colour; shadows follow in phase 4 |
+| Colours | A palette of ten and "More...", which opens the Windows colour dialog |
+| Tool settings | Kept per tool in `tools.toml`, next to `config.toml` |
 
 **Out of scope:** video recording, OCR, QR scanning, uploads and sharing, plugins, printing,
 scrolling capture, macOS.
@@ -47,7 +53,7 @@ capture all monitors -> overlay on every monitor (frozen image)
 - The toolbar sits next to the selection and always stays on screen.
 - Mouse: drag outside for a new selection, drag inside to move it, right-click to clear it.
 - Arrow keys move the selection; `Alt` resizes; `Shift` uses 1-pixel steps.
-- While an annotation tool is active, dragging inside the selection draws instead of moving it.
+- While an annotation tool is active, dragging anywhere draws instead of changing the selection.
 
 ### Editor (same tools as Spectacle)
 
@@ -89,7 +95,17 @@ that another program already owns.
 
 ## 4. Architecture
 
-One crate. Platform code is isolated in one module per system, chosen at compile time.
+One crate until phase 3. Platform code is isolated in one module per system, chosen at compile time.
+
+Phase 4 splits it into a workspace, so that the editor only uses memory while it is open:
+
+- `screenshooter.exe`: tray, hotkeys, capture and overlay, including its drawing tools.
+- `screenshooter-editor.exe`: the editor window, started by `Ctrl+E`.
+- a Rust `dylib` with the shared code and dependencies.
+
+A test build on Linux gave two programs of 58 KB and a library of 23 MB (stripped; one program
+alone is 23 MB). It has not been run on Windows. The library also needs Rust's `std-*.dll` and
+`libgcc_s_seh-1.dll` next to it, and all files must come from the same build.
 
 ```text
 src/
@@ -101,9 +117,9 @@ src/
   geometry.rs        physical-pixel rectangles across monitors
   selection.rs       selection and handle logic (no UI)
   annotation/
-    document.rs      base image, items, crop
-    item.rs          annotation types and hit testing
-    history.rs       undo / redo
+    document.rs      items, undo / redo; crop in phase 4
+    item.rs          annotation types; hit testing in phase 4
+    styles.rs        last options of every tool
     render.rs        rasterises to RGBA
     effects.rs       blur, pixelate, shadow
   export.rs          encoding, file names
@@ -113,13 +129,14 @@ src/
     unsupported.rs   stub, so tests run on Linux until phase 7
     linux.rs         phase 7
 ui/
-  overlay.slint  editor.slint  toolbar.slint  settings.slint
+  overlay.slint  editor.slint  toolbar.slint  tools.slint  settings.slint
 ```
 
 Principles:
 
 - **The document model does not know about Slint.** The overlay and editor are two views of
-  one document, so `Ctrl+E` just hands it over.
+  one document, so `Ctrl+E`
+  hands it over. The editor is another process, so the document has to be serialised.
 - **One renderer** draws both the preview and the export, so the saved file matches the screen.
 - **All geometry is in physical pixels.** Conversion to logical units happens only at the UI edge.
 - The item being drawn is a separate small layer, so a 4K image is not re-uploaded on every
@@ -220,7 +237,8 @@ Document, renderer, undo/redo. Freehand, highlighter, line, arrow, rectangle and
 
 ### Phase 4: full editor
 
-Editor window, `Ctrl+E` handover, select, crop, text, number, blur, pixelate, shadows, zoom.
+Split into two programs and a shared library first, and check on Windows that they start.
+Then: editor window, `Ctrl+E` handover, select, crop, text, number, blur, pixelate, shadows, zoom.
 
 **Done when** every tool in section 2 works and the shared keys behave as in the overlay.
 

@@ -52,6 +52,10 @@ impl Selection {
         self.follow = monitors;
     }
 
+    pub fn stop_following(&mut self) {
+        self.follow.clear();
+    }
+
     pub fn rect(&self) -> Rect {
         self.rect
     }

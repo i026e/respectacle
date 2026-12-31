@@ -1,4 +1,4 @@
-//! Settings, stored as TOML in the user's configuration folder.
+//! Settings, stored as TOML next to the program or in the user's configuration folder.
 
 use std::fs;
 use std::io::ErrorKind;
@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use global_hotkey::hotkey::HotKey;
 use serde::Deserialize;
 
+const FILE: &str = "config.toml";
 const TEMPLATE: &str = include_str!("default_config.toml");
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -28,6 +29,8 @@ pub struct Hotkeys {
     pub copy: String,
     pub open_with: String,
     pub cancel: String,
+    pub undo: String,
+    pub redo: String,
 }
 
 impl Default for Config {
@@ -51,6 +54,8 @@ impl Default for Hotkeys {
             copy: "Ctrl+C".into(),
             open_with: "Ctrl+O".into(),
             cancel: "Esc".into(),
+            undo: "Ctrl+Z".into(),
+            redo: "Ctrl+Shift+Z".into(),
         }
     }
 }
@@ -59,7 +64,7 @@ impl Config {
     /// Reads the settings file, creating it on the first start.
     /// If it is not usable, the defaults are returned with a description of the problem.
     pub fn load() -> (Self, Option<String>) {
-        let Some(path) = dirs::config_dir().map(|d| d.join("Screenshooter").join("config.toml")) else {
+        let Some(path) = folder().map(|d| d.join(FILE)) else {
             return (Self::default(), None);
         };
         let result = match fs::read_to_string(&path) {
@@ -93,7 +98,8 @@ impl Config {
 impl Hotkeys {
     fn check(&self) -> Result<(), String> {
         let global = [&self.capture_area, &self.capture_monitor, &self.capture_window];
-        let local = [&self.save, &self.save_as, &self.copy, &self.open_with, &self.cancel];
+        let local =
+            [&self.save, &self.save_as, &self.copy, &self.open_with, &self.cancel, &self.undo, &self.redo];
         for group in [&global[..], &local[..]] {
             let mut seen: Vec<HotKey> = Vec::new();
             for text in group {
@@ -106,6 +112,17 @@ impl Hotkeys {
         }
         Ok(())
     }
+}
+
+/// Where all settings files are.
+pub fn folder() -> Option<PathBuf> {
+    let program = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
+    choose_folder(program, dirs::config_dir().map(|d| d.join("Screenshooter")))
+}
+
+/// Portable mode: a settings file next to the program wins over the user's folder.
+fn choose_folder(program: Option<PathBuf>, user: Option<PathBuf>) -> Option<PathBuf> {
+    program.filter(|p| p.join(FILE).is_file()).or(user)
 }
 
 fn create(path: &Path) -> Result<(), String> {
@@ -130,6 +147,19 @@ mod tests {
         let config = Config::parse("[hotkeys]\nsave = \"F2\"").unwrap();
         assert_eq!(config.hotkeys.save, "F2");
         assert_eq!(config.hotkeys.copy, "Ctrl+C");
+    }
+
+    #[test]
+    fn a_settings_file_next_to_the_program_makes_it_portable() {
+        let program = std::env::temp_dir().join(format!("screenshooter-portable-{}", std::process::id()));
+        fs::create_dir_all(&program).unwrap();
+        let user = PathBuf::from("user");
+        let choose = || choose_folder(Some(program.clone()), Some(user.clone()));
+        let installed = choose();
+        fs::write(program.join(FILE), "").unwrap();
+        let portable = choose();
+        fs::remove_dir_all(&program).unwrap();
+        assert_eq!((installed, portable), (Some(user), Some(program)));
     }
 
     #[test]

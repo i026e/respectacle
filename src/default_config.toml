@@ -1,4 +1,6 @@
 # Screenshooter settings. Restart Screenshooter after changing them.
+#
+# Portable mode: move this file next to the program, and all settings are kept there.
 
 # Folder used by "Save". The default is "Screenshots" in your Pictures folder.
 # Single quotes keep backslashes as they are.
@@ -19,3 +21,5 @@ save_as = "Ctrl+Shift+S"
 copy = "Ctrl+C"
 open_with = "Ctrl+O"
 cancel = "Esc"
+undo = "Ctrl+Z"
+redo = "Ctrl+Shift+Z"

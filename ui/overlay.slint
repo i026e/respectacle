@@ -1,4 +1,5 @@
 import { Action, Toolbar } from "toolbar.slint";
+import { Tools } from "tools.slint";
 
 // Positions of the eight handles, in physical pixels relative to the monitor
 export struct HandleLines {
@@ -63,6 +64,23 @@ export component Overlay inherits Window {
     // 0 cross, 1 grab, 2 diagonal \, 3 diagonal /, 4 vertical, 5 horizontal
     in property <int> cursor-shape;
 
+    // The drawing in progress, on its part of the screenshot
+    in property <image> layer;
+    in property <int> layer-x;
+    in property <int> layer-y;
+    in property <int> layer-width;
+    in property <int> layer-height;
+
+    in property <int> tool: -1;
+    in property <bool> drawing;
+    in property <int> line-width;
+    in property <color> line-color;
+    in property <bool> can-fill;
+    in property <bool> has-fill;
+    in property <color> fill-color;
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+
     in property <bool> show-magnifier;
     in property <image> magnified;
     in property <int> magnifier-x;
@@ -74,6 +92,11 @@ export component Overlay inherits Window {
     callback arrow(direction: int, pressed: bool, alt: bool, shift: bool);
     callback shift-changed(held: bool);
     callback action(action: Action);
+    callback tool-clicked(tool: int);
+    callback width-changed(step: int);
+    callback color-picked(fill: bool, color: color);
+    callback fill-cleared();
+    callback more-colors(fill: bool);
 
     property <bool> has-selection: sel-width > 0 && sel-height > 0;
     property <length> x0: max(0px, min(root.width, sel-x * 1phx));
@@ -92,7 +115,16 @@ export component Overlay inherits Window {
         image-fit: fill;
     }
 
-    if !root.has-selection: Rectangle {
+    if root.layer-width > 0: Image {
+        x: root.layer-x * 1phx;
+        y: root.layer-y * 1phx;
+        width: root.layer-width * 1phx;
+        height: root.layer-height * 1phx;
+        source: root.layer;
+        image-fit: fill;
+    }
+
+    if !root.has-selection && root.tool < 0 && !root.can-undo: Rectangle {
         background: #00000040;
         Pill { text: "Click and drag to select an area."; font-size: 18px; }
     }
@@ -112,7 +144,7 @@ export component Overlay inherits Window {
             border-color: #3daee9;
         }
 
-        if !root.dragging: Rectangle {
+        if !root.dragging && root.tool < 0: Rectangle {
             Handle { px: root.handles.left; py: root.handles.top; }
             Handle { px: root.handles.right; py: root.handles.top; }
             Handle { px: root.handles.right; py: root.handles.bottom; }
@@ -152,19 +184,56 @@ export component Overlay inherits Window {
         }
     }
 
-    if root.show-toolbar && !root.dragging: Toolbar {
+    if root.show-toolbar && !root.dragging && !root.drawing: Rectangle {
         property <length> gap: 14px;
-        shortcuts: root.shortcuts;
-        size-text: root.has-selection ? root.sel-width + " × " + root.sel-height : "";
-        action(action) => { root.action(action); }
-        x: max(0px, min(root.width - self.width, ((root.has-selection ? root.x0 + root.x1 : root.width) - self.width) / 2));
-        // Below the selection and its handles, else above, else inside
-        property <length> below: max(root.y1, root.handles.bottom * 1phx) + gap;
-        property <length> above: min(root.y0, root.handles.top * 1phx) - self.height - gap;
-        y: !root.has-selection ? root.height - self.height - gap
-            : below + self.height <= root.height ? below
-            : above >= 0 ? above
-            : max(0px, min(root.y1, root.handles.bottom * 1phx) - self.height - gap);
+        property <length> bar-gap: 6px;
+        property <length> center: (root.has-selection ? root.x0 + root.x1 : root.width) / 2;
+        // The selection with its handles
+        property <length> top: min(root.y0, root.handles.top * 1phx);
+        property <length> bottom: max(root.y1, root.handles.bottom * 1phx);
+        property <bool> actions-below: root.has-selection && bottom + gap + actions.height <= root.height;
+        property <bool> actions-above: root.has-selection && !actions-below && top - gap - actions.height >= 0;
+        // Where the tools go if they are above or below the selection
+        property <length> above: top - gap - (actions-above ? actions.height + bar-gap : 0px) - tools.height;
+        property <length> below: bottom + gap + (actions-below ? actions.height + bar-gap : 0px);
+
+        actions := Toolbar {
+            shortcuts: root.shortcuts;
+            size-text: root.has-selection ? root.sel-width + " × " + root.sel-height : "";
+            action(action) => { root.action(action); }
+            x: max(0px, min(root.width - self.width, parent.center - self.width / 2));
+            // Below, else above, else inside
+            y: !root.has-selection ? root.height - self.height - parent.gap
+                : parent.actions-below ? parent.bottom + parent.gap
+                : parent.actions-above ? parent.top - parent.gap - self.height
+                : max(0px, min(root.y1, root.handles.bottom * 1phx) - self.height - parent.gap);
+        }
+
+        tools := Tools {
+            tool: root.tool;
+            line-width: root.line-width;
+            line-color: root.line-color;
+            can-fill: root.can-fill;
+            has-fill: root.has-fill;
+            fill-color: root.fill-color;
+            can-undo: root.can-undo;
+            can-redo: root.can-redo;
+            undo-shortcut: root.shortcuts[5];
+            redo-shortcut: root.shortcuts[6];
+            options-above: root.has-selection && parent.above >= 0;
+            action(action) => { root.action(action); }
+            tool-clicked(tool) => { root.tool-clicked(tool); }
+            width-changed(step) => { root.width-changed(step); }
+            color-picked(fill, color) => { root.color-picked(fill, color); }
+            fill-cleared => { root.fill-cleared(); }
+            more-colors(fill) => { root.more-colors(fill); }
+            x: max(0px, min(root.width - self.width, parent.center - self.width / 2));
+            // Above, else below, else inside
+            y: !root.has-selection ? parent.gap
+                : parent.above >= 0 ? parent.above
+                : parent.below + self.height <= root.height ? parent.below
+                : max(root.y0, root.handles.top * 1phx) + parent.gap;
+        }
     }
 
     if root.show-magnifier: Rectangle {
