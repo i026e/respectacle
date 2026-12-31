@@ -1,17 +1,22 @@
 use std::ffi::c_void;
+use std::path::Path;
 
 use super::Pixels;
 use crate::geometry::{Point, Rect};
 use slint::Rgba8Pixel;
 use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::winit_030::winit::window::Window;
-use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, POINT, RECT};
+use windows::Win32::Foundation::{
+    CloseHandle, ERROR_ALREADY_EXISTS, ERROR_CANCELLED, GetLastError, HANDLE, HWND, LPARAM, POINT, RECT,
+};
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows::Win32::System::Threading::CreateMutexW;
-use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetForegroundWindow};
-use windows::core::{BOOL, Result as WinResult, w};
+use windows::Win32::UI::Shell::{OAIF_EXEC, OPENASINFO, SHOpenWithDialog};
+use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow, GetCursorPos, GetForegroundWindow};
+use windows::core::{BOOL, HSTRING, PCWSTR, Result as WinResult, w};
 
 impl From<RECT> for Rect {
     fn from(r: RECT) -> Self {
@@ -159,6 +164,33 @@ pub fn snipping_tool_uses_print_screen() -> bool {
 pub fn wait_for_compositor() {
     unsafe {
         let _ = DwmFlush();
+    }
+}
+
+/// Lets another process come to the front, as the "Open with" dialog is one on
+/// Windows 10 and later. Only works while this process is in front itself.
+pub fn allow_foreground() {
+    unsafe {
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+    }
+}
+
+/// Lets the user choose a program for the file. `false` if they cancelled.
+pub fn open_with(file: &Path) -> Result<bool, String> {
+    let file = HSTRING::from(file);
+    let info = OPENASINFO { pcszFile: PCWSTR(file.as_ptr()), pcszClass: PCWSTR::null(), oaifInFlags: OAIF_EXEC };
+    let result = unsafe {
+        let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let result = SHOpenWithDialog(None, &info);
+        if com.is_ok() {
+            CoUninitialize();
+        }
+        result
+    };
+    match result {
+        Ok(()) => Ok(true),
+        Err(e) if e.code() == ERROR_CANCELLED.to_hresult() => Ok(false),
+        Err(e) => Err(format!("The screenshot could not be opened: {e}")),
     }
 }
 

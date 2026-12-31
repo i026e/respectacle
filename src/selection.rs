@@ -56,6 +56,11 @@ impl Selection {
         self.rect
     }
 
+    /// What an action applies to: everything if nothing is selected.
+    pub fn area(&self) -> Rect {
+        if self.rect.is_empty() { self.bounds } else { self.rect }
+    }
+
     pub fn is_dragging(&self) -> bool {
         self.drag.is_some()
     }

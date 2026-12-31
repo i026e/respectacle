@@ -17,6 +17,7 @@ Windows comes first. Linux follows once the Windows version is complete.
 | Annotation | In the overlay, and in a separate editor window (`Ctrl+E`) |
 | After save, save as, copy, open with | Overlay closes; editor stays open |
 | `Ctrl+S` | Saves a timestamped PNG to `Pictures/Screenshots`; folder and name are configurable |
+| Action with nothing selected | Uses all monitors, like Spectacle |
 | Configuration | Settings window backed by a TOML file |
 
 **Out of scope:** video recording, OCR, QR scanning, uploads and sharing, plugins, printing,
@@ -75,7 +76,7 @@ All of these are configurable.
 | Overlay and editor | Save | `Ctrl+S` |
 | Overlay and editor | Save as | `Ctrl+Shift+S` |
 | Overlay and editor | Copy image | `Ctrl+C` |
-| Overlay and editor | Open with | `Ctrl+O` (proposed) |
+| Overlay and editor | Open with | `Ctrl+O` |
 | Overlay | Open editor | `Ctrl+E` |
 | Overlay | Cancel | `Esc` |
 | Overlay and editor | Undo / redo | `Ctrl+Z` / `Ctrl+Shift+Z` |
@@ -138,7 +139,8 @@ Versions checked on 2026-12-31.
 | Vector drawing | `tiny-skia` 0.12 |
 | Text layout | `cosmic-text` 0.19 |
 | Image encoding | `image` 0.25 |
-| Config | `serde`, `toml` |
+| Config | `serde`, `toml`, `dirs` |
+| Local time for file names | `chrono` 0.4 |
 
 A minimal Slint window using the winit backend was cross-built from this Linux machine to
 `x86_64-pc-windows-gnu` and confirmed working on Windows.
@@ -258,7 +260,7 @@ and overlay behaviour need a real Windows machine or VM.
 | Windows 11 can assign `PrintScreen` to Snipping Tool | Detect it and explain how to turn it off; never change the setting silently |
 | Another tool owns the hotkey (Greenshot, OneDrive) | Show which hotkey failed and offer another |
 | A low-level hook misses keys when an elevated window has focus | Prefer `RegisterHotKey` |
-| File dialogs open behind the topmost overlay | Give the dialog the overlay as its parent window |
+| File dialogs open behind the topmost overlay | Cloak the overlay while a dialog is open; show it again if the dialog is cancelled. "Open with" hides it completely, because the picker closes when it loses the focus |
 | Text looks different while typing and after export | Draw it with the export renderer; use the Slint input only for editing |
 | GDI may return black for protected or exclusive-fullscreen content | Accept for now; add Windows Graphics Capture only if needed |
 
@@ -281,5 +283,10 @@ None of these blocks phase 0.
 1. `Ctrl+C` while text is selected in a text annotation: copy the text (proposed) or the image?
 2. Closing the editor with unsaved changes: ask first (proposed) or close silently?
 3. Start with Windows: off by default (proposed)?
-4. `Ctrl+O` for "Open with": acceptable?
-5. Which Windows machine or VM will be used for testing?
+
+## 11. Known bugs
+
+1. **VMware replaces a copied screenshot with text.** When a VMware window gets the focus after
+   `Ctrl+C`, VMware puts the virtual machine's clipboard text on the Windows clipboard (seen 0.7 s
+   and 2.4 s later). The copy itself succeeds, and the image stays if another program gets the focus.
+   Possible workaround, untested: turn off copy and paste in VM Settings > Options > Guest Isolation.

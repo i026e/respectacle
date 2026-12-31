@@ -1,3 +1,5 @@
+import { Action, Toolbar } from "toolbar.slint";
+
 // Positions of the eight handles, in physical pixels relative to the monitor
 export struct HandleLines {
     left: int,
@@ -56,6 +58,8 @@ export component Overlay inherits Window {
     in property <HandleLines> handles;
     in property <bool> dragging;
     in property <bool> show-size;
+    in property <bool> show-toolbar;
+    in property <[string]> shortcuts;
     // 0 cross, 1 grab, 2 diagonal \, 3 diagonal /, 4 vertical, 5 horizontal
     in property <int> cursor-shape;
 
@@ -69,7 +73,7 @@ export component Overlay inherits Window {
     // direction: 0 left, 1 right, 2 up, 3 down
     callback arrow(direction: int, pressed: bool, alt: bool, shift: bool);
     callback shift-changed(held: bool);
-    callback cancel();
+    callback action(action: Action);
 
     property <bool> has-selection: sel-width > 0 && sel-height > 0;
     property <length> x0: max(0px, min(root.width, sel-x * 1phx));
@@ -90,7 +94,7 @@ export component Overlay inherits Window {
 
     if !root.has-selection: Rectangle {
         background: #00000040;
-        Pill { text: "Click and drag to select an area. Esc cancels."; font-size: 18px; }
+        Pill { text: "Click and drag to select an area."; font-size: 18px; }
     }
 
     if root.has-selection: Rectangle {
@@ -119,7 +123,7 @@ export component Overlay inherits Window {
             Handle { px: root.handles.left; py: root.handles.center-y; }
         }
 
-        if root.show-size: size := Pill {
+        if root.show-size && root.dragging: size := Pill {
             property <length> gap: 14px;
             text: root.sel-width + " × " + root.sel-height;
             x: max(0px, min(root.width - self.width, (root.x0 + root.x1 - self.width) / 2));
@@ -146,6 +150,21 @@ export component Overlay inherits Window {
                 root.pointer(e.kind == PointerEventKind.down ? 1 : 2, e.button == PointerEventButton.right, self.mouse-x, self.mouse-y);
             }
         }
+    }
+
+    if root.show-toolbar && !root.dragging: Toolbar {
+        property <length> gap: 14px;
+        shortcuts: root.shortcuts;
+        size-text: root.has-selection ? root.sel-width + " × " + root.sel-height : "";
+        action(action) => { root.action(action); }
+        x: max(0px, min(root.width - self.width, ((root.has-selection ? root.x0 + root.x1 : root.width) - self.width) / 2));
+        // Below the selection and its handles, else above, else inside
+        property <length> below: max(root.y1, root.handles.bottom * 1phx) + gap;
+        property <length> above: min(root.y0, root.handles.top * 1phx) - self.height - gap;
+        y: !root.has-selection ? root.height - self.height - gap
+            : below + self.height <= root.height ? below
+            : above >= 0 ? above
+            : max(0px, min(root.y1, root.handles.bottom * 1phx) - self.height - gap);
     }
 
     if root.show-magnifier: Rectangle {
@@ -181,10 +200,6 @@ export component Overlay inherits Window {
             return text == Key.Shift || text == Key.ShiftR;
         }
         key-pressed(e) => {
-            if (e.text == Key.Escape) {
-                root.cancel();
-                return accept;
-            }
             if (is-shift(e.text)) {
                 root.shift-changed(true);
                 return accept;

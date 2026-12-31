@@ -1,16 +1,22 @@
 use std::cell::{Cell, RefCell};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
+use std::thread;
 use std::time::Duration;
 
+use crate::config::Config;
 use crate::geometry::{Point, Rect};
+use crate::keymap::Keymap;
 use crate::magnifier::magnify;
 use crate::platform::{self, OverlayWindow, Pixels};
 use crate::selection::{Hit, Selection, Side};
-use crate::{hotkeys, ui};
+use crate::ui::Action;
+use crate::{actions, export, hotkeys, ui};
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
-use slint::{ComponentHandle, Image, PlatformError};
+use slint::{ComponentHandle, Image, ModelRc, PlatformError, SharedString};
 use winit::dpi::{PhysicalPosition, PhysicalSize};
-use winit::event::WindowEvent;
+use winit::event::{ElementState, WindowEvent};
+use winit::keyboard::ModifiersState;
 
 /// Logical pixels per arrow key press; with Shift it is one physical pixel.
 const ARROW_STEP: f32 = 15.0;
@@ -45,9 +51,15 @@ struct Session {
     arrows: [bool; 4],
     /// Monitors whose overlay has not been drawn yet, with resize attempts.
     undrawn: Vec<(Rect, u8)>,
+    /// An action is running; the overlays are cloaked and ignore input.
+    busy: bool,
+    /// Why an action failed; shown once the overlays are back.
+    problem: Option<String>,
 }
 
 struct App {
+    config: Config,
+    keymap: Keymap,
     _tray: ui::Tray,
     notice: ui::Notice,
     panels: RefCell<Vec<Panel>>,
@@ -82,7 +94,10 @@ pub fn run() -> Result<(), PlatformError> {
         })
     });
 
+    let (config, config_problem) = Config::load();
     let app = Rc::new(App {
+        keymap: Keymap::new(&config.hotkeys),
+        config,
         _tray: tray,
         notice,
         panels: RefCell::default(),
@@ -92,10 +107,12 @@ pub fn run() -> Result<(), PlatformError> {
     APP.set(Some(app.clone()));
     app.create_panels(platform::monitors());
 
-    let (_hotkeys, problem) = hotkeys::register(|mode| with_app(|a| a.start(mode)));
-    if let Some(problem) = problem {
-        app.notify(&problem);
+    let (_hotkeys, hotkey_problem) = hotkeys::register(&app.config.hotkeys, |mode| with_app(|a| a.start(mode)));
+    let problems: Vec<String> = config_problem.into_iter().chain(hotkey_problem).collect();
+    if !problems.is_empty() {
+        app.notify(&problems.join("\n\n"));
     }
+    actions::remove_old_temporary_files();
 
     let result = slint::run_event_loop_until_quit();
     app.panels.borrow_mut().clear();
@@ -149,8 +166,10 @@ impl App {
             keyboard_side: None,
             shift: false,
             arrows: [false; 4],
+            busy: false,
+            problem: None,
         });
-        slint::Timer::single_shot(Duration::from_secs(3), move || with_app(|a| a.check_drawn(id)));
+        schedule_drawn_check(id);
 
         let same_layout = {
             let panels = self.panels.borrow();
@@ -187,6 +206,9 @@ impl App {
         let overlay = ui::Overlay::new()?;
         overlay.set_monitor_width(monitor.w);
         overlay.set_monitor_height(monitor.h);
+        let keys = &self.config.hotkeys;
+        let shortcuts = [&keys.save, &keys.save_as, &keys.copy, &keys.open_with, &keys.cancel];
+        overlay.set_shortcuts(ModelRc::from(shortcuts.map(SharedString::from)));
 
         let weak = overlay.as_weak();
         overlay.on_pointer(move |kind, right_button, x, y| {
@@ -238,9 +260,7 @@ impl App {
             });
         });
         overlay.on_shift_changed(|held| with_app(|a| a.update(|s| s.shift = held)));
-        overlay.on_cancel(|| {
-            let _ = slint::invoke_from_event_loop(|| with_app(|a| a.close()));
-        });
+        overlay.on_action(post_action);
 
         // Created off-screen so that start-up shows nothing
         overlay.window().set_position(slint::PhysicalPosition::new(-32000, -32000));
@@ -259,10 +279,27 @@ impl App {
             };
             native.cloak(true);
             window.set_visible(false);
+            let mut modifiers = ModifiersState::empty();
             overlay.window().on_winit_window_event(move |_, event| {
-                if matches!(event, WindowEvent::RedrawRequested) {
-                    // Posted, so it runs once this redraw has completed
-                    let _ = slint::invoke_from_event_loop(move || with_app(|a| a.drawn(monitor)));
+                match event {
+                    WindowEvent::RedrawRequested => {
+                        // Posted, so it runs once this redraw has completed
+                        let _ = slint::invoke_from_event_loop(move || with_app(|a| a.drawn(monitor)));
+                    }
+                    WindowEvent::ModifiersChanged(m) => modifiers = m.state(),
+                    WindowEvent::KeyboardInput { event, is_synthetic: false, .. }
+                        if event.state == ElementState::Pressed =>
+                    {
+                        let mut action = None;
+                        with_app(|a| action = a.keymap.action(modifiers, &event.logical_key, event.physical_key));
+                        if let Some(action) = action {
+                            // Repeats count too: a key can be stuck since an earlier capture if
+                            // a virtual machine got its release, and is then marked as repeated
+                            post_action(action);
+                            return EventResult::PreventDefault;
+                        }
+                    }
+                    _ => {}
                 }
                 EventResult::Propagate
             });
@@ -324,6 +361,12 @@ impl App {
 
         self.refresh();
         platform::wait_for_compositor();
+        drop(panels);
+        self.reveal();
+    }
+
+    fn reveal(&self) {
+        let panels = self.panels.borrow();
         for panel in panels.iter() {
             panel.native.cloak(false);
         }
@@ -331,6 +374,76 @@ impl App {
         let focused = panels.iter().find(|p| p.monitor.contains(cursor)).or(panels.first());
         if let Some(panel) = focused {
             panel.ui.window().with_winit_window(|w| w.focus_window());
+        }
+        drop(panels);
+        let problem = self.session.borrow_mut().as_mut().and_then(|s| s.problem.take());
+        if let Some(problem) = problem {
+            self.notify(&problem);
+        }
+    }
+
+    /// Runs an action on the selection, or on all monitors if nothing is selected.
+    fn act(&self, action: Action) {
+        let config = self.config.clone();
+        let (id, monitors, shots, area) = {
+            let mut session = self.session.borrow_mut();
+            let Some(s) = session.as_mut() else { return };
+            if s.busy {
+                return;
+            }
+            if action == Action::Cancel {
+                drop(session);
+                return self.close();
+            }
+            if !s.undrawn.is_empty() {
+                return;
+            }
+            s.busy = true;
+            (s.id, s.monitors.clone(), s.shots.clone(), s.selection.area())
+        };
+        // Cloaked rather than hidden: dialogs can only come to the front while this
+        // process is active, and the overlay returns if the action does not complete
+        for panel in self.panels.borrow().iter() {
+            panel.native.cloak(true);
+        }
+        if action == Action::OpenWith {
+            // The program picker closes when it loses the focus, so the previous
+            // window has to get the focus before the picker opens, not after
+            platform::allow_foreground();
+            for panel in self.panels.borrow().iter() {
+                panel.ui.window().with_winit_window(|w| w.set_visible(false));
+            }
+        }
+        thread::spawn(move || {
+            let run = || actions::perform(action, &export::crop(&monitors, &shots, area), &config);
+            let result = catch_unwind(AssertUnwindSafe(run)).unwrap_or_else(|_| Err("Something went wrong.".into()));
+            let _ = slint::invoke_from_event_loop(move || with_app(|a| a.finish(id, action, result)));
+        });
+    }
+
+    fn finish(&self, id: u64, action: Action, result: Result<bool, String>) {
+        {
+            let mut session = self.session.borrow_mut();
+            let Some(s) = session.as_mut().filter(|s| s.id == id) else { return };
+            if result == Ok(true) {
+                drop(session);
+                return self.close();
+            }
+            s.busy = false;
+            // The keys were released while the overlay could not see it
+            s.shift = false;
+            s.arrows = [false; 4];
+            s.problem = result.err();
+            if action == Action::OpenWith {
+                s.undrawn = s.monitors.iter().map(|m| (*m, 0)).collect();
+            }
+        }
+        if action == Action::OpenWith {
+            schedule_drawn_check(id);
+            self.show_panels();
+        } else {
+            self.refresh();
+            self.reveal();
         }
     }
 
@@ -348,8 +461,9 @@ impl App {
     }
 
     fn update(&self, change: impl FnOnce(&mut Session)) {
-        if let Some(s) = self.session.borrow_mut().as_mut() {
-            change(s);
+        match self.session.borrow_mut().as_mut() {
+            Some(s) if !s.busy => change(s),
+            _ => return,
         }
         self.refresh();
     }
@@ -377,6 +491,7 @@ impl App {
             o.set_sel_height(rect.h);
             o.set_dragging(s.selection.is_dragging());
             o.set_show_size(main_monitor == Some(m));
+            o.set_show_toolbar(if rect.is_empty() { m.contains(s.cursor) } else { main_monitor == Some(m) });
             let lines = s.selection.handle_lines(scale);
             o.set_handles(ui::HandleLines {
                 left: lines.columns[0] - m.x,
@@ -399,6 +514,15 @@ impl App {
             o.set_show_magnifier(magnify_here);
         }
     }
+}
+
+fn schedule_drawn_check(id: u64) {
+    slint::Timer::single_shot(Duration::from_secs(3), move || with_app(|a| a.check_drawn(id)));
+}
+
+/// Posted because an action hides the window that is still handling the input.
+fn post_action(action: Action) {
+    let _ = slint::invoke_from_event_loop(move || with_app(|a| a.act(action)));
 }
 
 fn size_of(monitor: Rect) -> PhysicalSize<u32> {

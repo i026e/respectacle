@@ -1,5 +1,7 @@
 //! Placeholder until the Linux phase: compiles, but cannot capture.
 
+use std::path::Path;
+
 use super::Pixels;
 use crate::geometry::{Point, Rect};
 use slint::winit_030::winit::window::Window;
@@ -31,6 +33,12 @@ pub fn snipping_tool_uses_print_screen() -> bool {
 }
 
 pub fn wait_for_compositor() {}
+
+pub fn allow_foreground() {}
+
+pub fn open_with(_: &Path) -> Result<bool, String> {
+    Err("\"Open with\" is only supported on Windows so far.".into())
+}
 
 pub struct OverlayWindow;
 

@@ -1,8 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod actions;
 mod app;
+mod config;
+mod export;
 mod geometry;
 mod hotkeys;
+mod keymap;
 mod magnifier;
 mod platform;
 mod selection;

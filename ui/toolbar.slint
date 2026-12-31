@@ -1,0 +1,59 @@
+// Actions for a finished screenshot
+export enum Action { save, save-as, copy, open-with, cancel }
+
+component ActionButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <string> shortcut;
+    callback clicked();
+    min-width: content.preferred-width;
+    height: 44px;
+    border-radius: 4px;
+    background: touch.pressed ? #3daee980 : touch.has-hover ? #3daee940 : transparent;
+    content := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 10px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            Image { source: root.icon; width: 22px; height: 22px; }
+        }
+        VerticalLayout {
+            alignment: center;
+            Text { text: root.label; color: white; font-size: 13px; }
+            Text { text: root.shortcut; color: #ffffffa0; font-size: 10px; }
+        }
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component Toolbar inherits Rectangle {
+    // Same order as the buttons
+    in property <[string]> shortcuts;
+    in property <string> size-text;
+    callback action(action: Action);
+
+    width: row.preferred-width;
+    height: row.preferred-height;
+    background: #232629f2;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: #ffffff30;
+
+    // Clicks between the buttons must not reach the selection
+    TouchArea { }
+    row := HorizontalLayout {
+        padding: 4px;
+        spacing: 2px;
+        if root.size-text != "": HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            Text { text: root.size-text; color: white; font-size: 13px; vertical-alignment: center; }
+        }
+        ActionButton { icon: @image-url("icons/save.svg"); label: "Save"; shortcut: root.shortcuts[0]; clicked => { root.action(Action.save); } }
+        ActionButton { icon: @image-url("icons/save-as.svg"); label: "Save as"; shortcut: root.shortcuts[1]; clicked => { root.action(Action.save-as); } }
+        ActionButton { icon: @image-url("icons/copy.svg"); label: "Copy"; shortcut: root.shortcuts[2]; clicked => { root.action(Action.copy); } }
+        ActionButton { icon: @image-url("icons/open-with.svg"); label: "Open with"; shortcut: root.shortcuts[3]; clicked => { root.action(Action.open-with); } }
+        ActionButton { icon: @image-url("icons/cancel.svg"); label: "Cancel"; shortcut: root.shortcuts[4]; clicked => { root.action(Action.cancel); } }
+    }
+}

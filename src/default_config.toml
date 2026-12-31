@@ -1,0 +1,21 @@
+# Screenshooter settings. Restart Screenshooter after changing them.
+
+# Folder used by "Save". The default is "Screenshots" in your Pictures folder.
+# Single quotes keep backslashes as they are.
+# save_folder = 'D:\Screenshots'
+
+# File name without extension.
+file_name = "Screenshot_<yyyy><MM><dd>_<HH><mm><ss>"
+
+[hotkeys]
+# Available everywhere
+capture_area = "PrintScreen"
+capture_monitor = "Alt+PrintScreen"
+capture_window = "Ctrl+PrintScreen"
+
+# Available while taking a screenshot
+save = "Ctrl+S"
+save_as = "Ctrl+Shift+S"
+copy = "Ctrl+C"
+open_with = "Ctrl+O"
+cancel = "Esc"
