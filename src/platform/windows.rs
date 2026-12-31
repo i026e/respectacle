@@ -1,5 +1,6 @@
 use std::ffi::c_void;
 use std::num::NonZeroIsize;
+use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -11,12 +12,15 @@ use slint::winit_030::winit::raw_window_handle::{
 };
 use slint::winit_030::winit::window::Window;
 use windows::Win32::Foundation::{
-    COLORREF, CloseHandle, ERROR_ALREADY_EXISTS, ERROR_CANCELLED, GetLastError, HANDLE, HWND, LPARAM, POINT, RECT,
+    COLORREF, CloseHandle, ERROR_ALREADY_EXISTS, ERROR_CANCELLED, ERROR_FILE_NOT_FOUND, GetLastError, HANDLE, HWND, LPARAM, POINT, RECT,
 };
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
-use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+use windows::Win32::System::Registry::{
+    HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW,
+    RegSetKeyValueW,
+};
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Controls::Dialogs::{CC_ANYCOLOR, CC_FULLOPEN, CC_RGBINIT, CHOOSECOLORW, ChooseColorW};
 use windows::Win32::UI::Shell::{OAIF_EXEC, OPENASINFO, SHOpenWithDialog};
@@ -163,6 +167,63 @@ pub fn snipping_tool_uses_print_screen() -> bool {
         )
     };
     status.is_ok() && value != 0
+}
+
+const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+/// Where Task Manager and the Settings app note which of these programs the user turned off.
+const RUN_APPROVED: PCWSTR =
+    w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run");
+const RUN_VALUE: PCWSTR = w!("Screenshooter");
+
+/// Whether this copy of the program starts with Windows.
+pub fn autostart() -> Option<bool> {
+    let mut command = [0u16; 1024];
+    let mut size = size_of_val(&command) as u32;
+    let mut approved = [0u8; 12];
+    let mut approved_size = size_of_val(&approved) as u32;
+    let (found, noted) = unsafe {
+        let command = Some(command.as_mut_ptr().cast());
+        let approved = Some(approved.as_mut_ptr().cast());
+        (
+            RegGetValueW(HKEY_CURRENT_USER, RUN, RUN_VALUE, RRF_RT_REG_SZ, None, command, Some(&mut size)),
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                RUN_APPROVED,
+                RUN_VALUE,
+                RRF_RT_REG_BINARY,
+                None,
+                approved,
+                Some(&mut approved_size),
+            ),
+        )
+    };
+    let ours = autostart_command().is_ok_and(|c| found.is_ok() && command.starts_with(&c));
+    // An odd first byte means turned off
+    Some(ours && !(noted.is_ok() && approved[0] % 2 == 1))
+}
+
+pub fn set_autostart(on: bool) -> Result<(), String> {
+    let failed = |e: windows::core::Error| format!("Starting with Windows could not be changed: {e}");
+    let delete = |key| match unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, key, RUN_VALUE) } {
+        ERROR_FILE_NOT_FOUND => Ok(()),
+        status => status.ok().map_err(failed),
+    };
+    if !on {
+        return delete(RUN);
+    }
+    let command = autostart_command()?;
+    let size = size_of_val(&command[..]) as u32;
+    unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, RUN, RUN_VALUE, REG_SZ.0, Some(command.as_ptr().cast()), size) }
+        .ok()
+        .map_err(failed)?;
+    delete(RUN_APPROVED)
+}
+
+/// The quoted path of this program, ending with a zero.
+fn autostart_command() -> Result<Vec<u16>, String> {
+    let program = std::env::current_exe().map_err(|e| e.to_string())?;
+    let quote = u16::from(b'"');
+    Ok([quote].into_iter().chain(program.as_os_str().encode_wide()).chain([quote, 0]).collect())
 }
 
 /// Blocks until everything drawn so far is on its way to the screen.

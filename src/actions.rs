@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 use std::{fs, thread};
 
-use crate::config::Config;
+use crate::config::{Config, Format};
 use crate::platform::WindowId;
 use crate::ui::Action;
 use crate::{export, platform};
@@ -25,14 +25,20 @@ pub fn perform(
 ) -> Result<Option<String>, String> {
     let saved = |path: PathBuf| Some(format!("Saved as {}", path.display()));
     match action {
-        Action::Save => export::save_new(image, &config.save_folder(), name).map(saved),
+        Action::Save => export::save_new(image, &config.save_folder(), name, config.format).map(saved),
         Action::SaveAs => {
+            // Windows preselects the first type
+            let mut types = [("PNG image", &["png"][..]), ("JPEG image", &["jpg", "jpeg"])];
+            if config.format == Format::Jpeg {
+                types.reverse();
+            }
             let mut dialog = rfd::FileDialog::new()
                 .set_title("Save screenshot as")
                 .set_directory(config.save_folder())
-                .set_file_name(format!("{name}.png"))
-                .add_filter("PNG image", &["png"])
-                .add_filter("JPEG image", &["jpg", "jpeg"]);
+                .set_file_name(format!("{name}.{}", export::extension(config.format)));
+            for (label, extensions) in types {
+                dialog = dialog.add_filter(label, extensions);
+            }
             if let Some(owner) = &owner {
                 dialog = dialog.set_parent(owner);
             }
@@ -43,7 +49,7 @@ pub fn perform(
         }
         Action::Copy => copy(image).map(|()| Some("Copied".into())),
         Action::OpenWith => {
-            let opened = platform::open_with(&export::save_new(image, &temporary_folder(), name)?)?;
+            let opened = platform::open_with(&export::save_new(image, &temporary_folder(), name, Format::Png)?)?;
             Ok(opened.then(|| "Opened".into()))
         }
         // Handled by the window itself

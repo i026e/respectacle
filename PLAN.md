@@ -18,9 +18,10 @@ Windows comes first. Linux follows once the Windows version is complete.
 | After save, save as, copy, open with | Overlay closes; editor stays open |
 | Editor title and file name | The name is fixed when the editor opens and shown in the title, with `*` while unsaved; further saves add `-2`, `-3` |
 | Closing the editor | Asks "Save, Discard or Cancel" unless the picture was saved or copied as it is now, even if nothing was drawn |
-| `Ctrl+S` | Saves a timestamped PNG to `Pictures/Screenshots`; folder and name are configurable |
+| `Ctrl+S` | Saves a timestamped PNG to `Pictures/Screenshots`; folder, name and format (PNG or JPEG) are configurable |
 | Action with nothing selected | Uses all monitors, like Spectacle |
-| Configuration | Settings window backed by a TOML file |
+| Configuration | Settings window (tray menu) backed by a TOML file; changes apply on OK, comments in the file are kept |
+| Start with Windows | Off by default; hidden in portable mode |
 | Settings folder | The program's own folder if `config.toml` is there (portable mode), otherwise `%APPDATA%\Screenshooter` |
 | Packaging | Two programs in one folder, capture and editor, sharing one library (from phase 4) |
 | Drawing in the overlay | Anywhere on the screen, like Spectacle; clicking the active tool again returns to adjusting the selection |
@@ -119,6 +120,7 @@ src/
   app.rs             tray and overlay
   editor.rs          the editor window
   handoff.rs         gives a screenshot to the editor through a pipe
+  settings.rs        the settings window, with the hotkey recorder
   view.rs            values shown by both the overlay and the editor
   zoom.rs            zoom steps, scrolling, reduced pictures
   actions.rs         save / save as / copy / open with / cancel (shared)
@@ -168,7 +170,7 @@ Versions checked on 2026-12-31.
 | Vector drawing | `tiny-skia` 0.12 |
 | Text layout | `cosmic-text` 0.19 |
 | Image encoding | `image` 0.25 |
-| Config | `serde`, `toml`, `dirs` |
+| Config | `serde`, `toml`, `toml_edit`, `dirs` |
 | Local time for file names | `chrono` 0.4 |
 
 A minimal Slint window using the winit backend was cross-built from this Linux machine to
@@ -258,6 +260,7 @@ Postponed until after phase 5: select, crop, text, number, blur, pixelate, shado
 ### Phase 5: settings
 
 Settings window: hotkey recorder, save folder, file name pattern, format, autostart.
+Editors that are already open keep the settings they started with.
 
 **Done when** changes apply without a restart and survive one.
 
@@ -312,7 +315,6 @@ so that repository is needed from phase 3. Ported files keep their original copy
 None of these blocks phase 0.
 
 1. `Ctrl+C` while text is selected in a text annotation: copy the text (proposed) or the image?
-2. Start with Windows: off by default (proposed)?
 
 ## 11. Known bugs
 

@@ -4,6 +4,7 @@ use std::fs::{self, File};
 use std::io::{BufWriter, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
+use crate::config::Format;
 use crate::geometry::Rect;
 use crate::platform::Pixels;
 use chrono::{DateTime, Local};
@@ -40,15 +41,28 @@ pub fn file_name(pattern: &str, time: DateTime<Local>) -> String {
     if name.is_empty() { "Screenshot".into() } else { name.into() }
 }
 
-/// Saves a PNG in `folder` without replacing an existing file.
-pub fn save_new(image: &RgbaImage, folder: &Path, name: &str) -> Result<PathBuf, String> {
+pub fn extension(format: Format) -> &'static str {
+    match format {
+        Format::Png => "png",
+        Format::Jpeg => "jpg",
+    }
+}
+
+/// Saves in `folder` without replacing an existing file.
+pub fn save_new(image: &RgbaImage, folder: &Path, name: &str, format: Format) -> Result<PathBuf, String> {
     fs::create_dir_all(folder).map_err(|e| cannot_save(folder, e))?;
+    let extension = extension(format);
+    let format = match format {
+        Format::Png => ImageFormat::Png,
+        Format::Jpeg => ImageFormat::Jpeg,
+    };
     let mut number = 1;
     loop {
-        let path = folder.join(if number == 1 { format!("{name}.png") } else { format!("{name}-{number}.png") });
+        let suffix = if number == 1 { String::new() } else { format!("-{number}") };
+        let path = folder.join(format!("{name}{suffix}.{extension}"));
         match File::create_new(&path) {
             Ok(file) => {
-                return match write(image, file, ImageFormat::Png) {
+                return match write(image, file, format) {
                     Ok(()) => Ok(path),
                     Err(e) => {
                         let _ = fs::remove_file(&path);
@@ -124,12 +138,16 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("screenshooter-test-{}", std::process::id()));
         let image = RgbaImage::from_pixel(8, 8, image::Rgba([10, 200, 30, 255]));
 
-        let first = save_new(&image, &folder, "shot").unwrap();
-        let second = save_new(&image, &folder, "shot").unwrap();
+        let first = save_new(&image, &folder, "shot", Format::Png).unwrap();
+        let second = save_new(&image, &folder, "shot", Format::Png).unwrap();
         assert_eq!((first.file_name(), second.file_name()), (Some("shot.png".as_ref()), Some("shot-2.png".as_ref())));
         assert_eq!(image::load_from_memory(&fs::read(&first).unwrap()).unwrap().into_rgba8(), image);
 
-        let jpeg = folder.join("shot.JPG");
+        let new_jpeg = save_new(&image, &folder, "shot", Format::Jpeg).unwrap();
+        assert_eq!(new_jpeg.file_name(), Some("shot.jpg".as_ref()));
+        assert_eq!(image::guess_format(&fs::read(&new_jpeg).unwrap()).unwrap(), ImageFormat::Jpeg);
+
+        let jpeg = folder.join("other.JPG");
         save_to(&image, &jpeg).unwrap();
         assert_eq!(image::guess_format(&fs::read(&jpeg).unwrap()).unwrap(), ImageFormat::Jpeg);
         fs::remove_dir_all(&folder).unwrap();

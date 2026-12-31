@@ -1,6 +1,7 @@
 import { Button } from "std-widgets.slint";
 
 export { Overlay, HandleLines } from "overlay.slint";
+export { SettingsWindow, HotkeyRow } from "settings.slint";
 export { Editor } from "editor.slint";
 export { Action, Shortcuts } from "toolbar.slint";
 export { Layer, ToolState } from "tools.slint";
@@ -11,12 +12,14 @@ export component Tray inherits SystemTrayIcon {
     title: "Screenshooter";
     callback capture-area();
     callback capture-monitor();
+    callback settings();
     callback quit();
     clicked => { root.capture-area(); }
     Menu {
         MenuItem { title: "Capture area"; activated => { root.capture-area(); } }
         MenuItem { title: "Capture full screen"; activated => { root.capture-monitor(); } }
         MenuSeparator { }
+        MenuItem { title: "Settings"; activated => { root.settings(); } }
         MenuItem { title: "Quit"; activated => { root.quit(); } }
     }
 }

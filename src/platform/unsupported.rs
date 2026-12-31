@@ -35,6 +35,15 @@ pub fn snipping_tool_uses_print_screen() -> bool {
     false
 }
 
+/// `None` where starting with the system is not supported.
+pub fn autostart() -> Option<bool> {
+    None
+}
+
+pub fn set_autostart(_: bool) -> Result<(), String> {
+    Ok(())
+}
+
 pub fn wait_for_compositor() {}
 
 pub fn allow_foreground() {}

@@ -1,4 +1,5 @@
-# Screenshooter settings. Restart Screenshooter after changing them.
+# Screenshooter settings. Most are also in the Settings window of the tray icon.
+# Restart Screenshooter after changing them here.
 #
 # Portable mode: move this file next to the program, and all settings are kept there.
 
@@ -8,6 +9,9 @@
 
 # File name without extension.
 file_name = "Screenshot_<yyyy><MM><dd>_<HH><mm><ss>"
+
+# Image format used by "Save" and suggested by "Save as": "png" or "jpeg".
+format = "png"
 
 [hotkeys]
 # Available everywhere

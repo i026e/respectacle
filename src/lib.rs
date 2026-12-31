@@ -16,6 +16,7 @@ mod keymap;
 mod magnifier;
 mod platform;
 mod selection;
+mod settings;
 mod view;
 mod zoom;
 

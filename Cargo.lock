@@ -3612,6 +3612,7 @@ dependencies = [
  "slint-build",
  "tiny-skia 0.12.0",
  "toml",
+ "toml_edit",
  "windows 0.101.0",
 ]
 

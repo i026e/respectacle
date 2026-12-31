@@ -29,6 +29,7 @@ slint = { version = "1.19", default-features = false, features = [
 ] }
 tiny-skia = "0.12"
 toml = "1"
+toml_edit = "0.25"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.101", features = [

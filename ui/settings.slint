@@ -1,0 +1,154 @@
+import { Button, CheckBox, ComboBox, LineEdit, Palette } from "std-widgets.slint";
+
+export struct HotkeyRow {
+    label: string,
+    key: string,
+}
+
+component Heading inherits Text {
+    font-size: 14px;
+    font-weight: 600;
+    vertical-alignment: center;
+    height: 24px;
+}
+
+component Label inherits Text {
+    vertical-alignment: center;
+    width: 90px;
+}
+
+component Hotkeys inherits VerticalLayout {
+    in property <[HotkeyRow]> rows;
+    // Index in `rows`, or -1
+    in property <int> recording;
+    callback record(index: int);
+    spacing: 4px;
+    for row[i] in root.rows: HorizontalLayout {
+        spacing: 8px;
+        Label { text: row.label; }
+        Button {
+            horizontal-stretch: 1;
+            text: root.recording == i ? "Press the keys..." : row.key;
+            primary: root.recording == i;
+            clicked => { root.record(i); }
+        }
+    }
+}
+
+export component SettingsWindow inherits Window {
+    in-out property <string> folder;
+    in-out property <string> file-name;
+    // 0 PNG, 1 JPEG
+    in-out property <int> format;
+    in property <string> example;
+    in property <bool> has-autostart;
+    in-out property <bool> autostart;
+
+    in property <[HotkeyRow]> global-hotkeys;
+    in property <[HotkeyRow]> local-hotkeys;
+    // Index in all hotkeys, the global ones first; -1 while none is recorded
+    in property <int> recording: -1;
+    in property <string> problem;
+
+    callback browse();
+    callback example-changed();
+    callback record(index: int);
+    callback accepted();
+    callback canceled();
+
+    title: "Settings – Screenshooter";
+    icon: @image-url("icon.svg");
+    min-width: 700px;
+    preferred-width: 760px;
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 12px;
+        HorizontalLayout {
+            spacing: 32px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: start;
+                spacing: 6px;
+                Heading { text: "Saving"; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Label { text: "Folder"; }
+                    LineEdit { horizontal-stretch: 1; text <=> root.folder; }
+                    Button { text: "Browse..."; clicked => { root.browse(); } }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Label { text: "File name"; }
+                    LineEdit {
+                        horizontal-stretch: 1;
+                        text <=> root.file-name;
+                        edited => { root.example-changed(); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Label { text: "Format"; }
+                    ComboBox {
+                        horizontal-stretch: 1;
+                        model: ["PNG", "JPEG"];
+                        current-index <=> root.format;
+                        selected => { root.example-changed(); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Label { text: "Example"; }
+                    Text {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        text: root.example;
+                        color: Palette.foreground.with-alpha(70%);
+                        overflow: elide;
+                    }
+                }
+                Rectangle { height: 6px; }
+                Heading { text: "Hotkeys everywhere"; }
+                Hotkeys {
+                    rows: root.global-hotkeys;
+                    recording: root.recording;
+                    record(i) => { root.record(i); }
+                }
+                if root.has-autostart: Rectangle { height: 6px; }
+                if root.has-autostart: CheckBox { text: "Start with Windows"; checked <=> root.autostart; }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: start;
+                spacing: 6px;
+                Heading { text: "Hotkeys for a screenshot"; }
+                Hotkeys {
+                    rows: root.local-hotkeys;
+                    recording: root.recording - root.global-hotkeys.length;
+                    record(i) => { root.record(i + root.global-hotkeys.length); }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                preferred-width: 0px;
+                min-height: 32px;
+                text: root.problem;
+                color: Palette.color-scheme == ColorScheme.dark ? #ff8080 : #b00020;
+                wrap: word-wrap;
+                vertical-alignment: center;
+            }
+            VerticalLayout {
+                alignment: center;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Button { text: "OK"; primary: true; clicked => { root.accepted(); } }
+                    Button { text: "Cancel"; clicked => { root.canceled(); } }
+                }
+            }
+        }
+    }
+}

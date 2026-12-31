@@ -13,7 +13,8 @@ use crate::magnifier::magnify;
 use crate::platform::{self, OverlayWindow, Pixels};
 use crate::selection::{Hit, Selection, Side};
 use crate::ui::Action;
-use crate::{actions, export, hotkeys, ui, view};
+use crate::{actions, export, hotkeys, settings, ui, view};
+use global_hotkey::GlobalHotKeyManager;
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
 use slint::{ComponentHandle, Image, PlatformError};
 use winit::dpi::{PhysicalPosition, PhysicalSize};
@@ -70,8 +71,10 @@ impl Session {
 }
 
 struct App {
-    config: Config,
-    keymap: Keymap,
+    config: RefCell<Config>,
+    keymap: RefCell<Keymap>,
+    /// `None` while the settings window records a hotkey.
+    hotkeys: RefCell<Option<GlobalHotKeyManager>>,
     styles: RefCell<Styles>,
     _tray: ui::Tray,
     notice: ui::Notice,
@@ -95,6 +98,7 @@ pub fn run() -> Result<(), PlatformError> {
     let tray = ui::Tray::new()?;
     tray.on_capture_area(|| start_from_tray(Mode::Area));
     tray.on_capture_monitor(|| start_from_tray(Mode::Monitor));
+    tray.on_settings(|| with_app(|a| settings::open(&a.config.borrow())));
     tray.on_quit(|| {
         let _ = slint::quit_event_loop();
     });
@@ -109,8 +113,9 @@ pub fn run() -> Result<(), PlatformError> {
 
     let (config, config_problem) = Config::load();
     let app = Rc::new(App {
-        keymap: Keymap::new(&config.hotkeys),
-        config,
+        keymap: RefCell::new(Keymap::new(&config.hotkeys)),
+        config: RefCell::new(config),
+        hotkeys: RefCell::default(),
         styles: RefCell::new(Styles::load()),
         _tray: tray,
         notice,
@@ -121,7 +126,7 @@ pub fn run() -> Result<(), PlatformError> {
     APP.set(Some(app.clone()));
     app.create_panels(platform::monitors());
 
-    let (_hotkeys, hotkey_problem) = hotkeys::register(&app.config.hotkeys, |mode| with_app(|a| a.start(mode)));
+    let hotkey_problem = app.register_hotkeys();
     let problems: Vec<String> = config_problem.into_iter().chain(hotkey_problem).collect();
     if !problems.is_empty() {
         app.notify(&problems.join("\n\n"));
@@ -129,6 +134,8 @@ pub fn run() -> Result<(), PlatformError> {
     actions::remove_old_temporary_files();
 
     let result = slint::run_event_loop_until_quit();
+    settings::close();
+    app.hotkeys.take();
     app.panels.borrow_mut().clear();
     APP.set(None);
     result
@@ -139,7 +146,47 @@ fn start_from_tray(mode: Mode) {
     slint::Timer::single_shot(Duration::from_millis(300), move || with_app(|a| a.start(mode)));
 }
 
+/// Lets the settings window receive keys that are global hotkeys.
+pub fn set_hotkeys_active(active: bool) {
+    with_app(|a| {
+        if active {
+            a.register_hotkeys();
+        } else {
+            a.hotkeys.take();
+        }
+    });
+}
+
+/// Uses changed settings from now on.
+pub fn apply(config: Config) {
+    with_app(|a| a.apply(config));
+}
+
 impl App {
+    /// Returns a description of the hotkeys that could not be registered.
+    fn register_hotkeys(&self) -> Option<String> {
+        self.hotkeys.take();
+        let (manager, problem) =
+            hotkeys::register(&self.config.borrow().hotkeys, |mode| with_app(|a| a.start(mode)));
+        self.hotkeys.replace(manager);
+        problem
+    }
+
+    fn apply(&self, config: Config) {
+        for panel in self.panels.borrow().iter() {
+            panel.ui.set_shortcuts(view::shortcuts(&config.hotkeys));
+        }
+        self.keymap.replace(Keymap::new(&config.hotkeys));
+        let old = self.config.replace(config);
+        let problem = self.register_hotkeys();
+        // Unchanged hotkeys were reported before
+        if self.config.borrow().hotkeys != old.hotkeys
+            && let Some(problem) = problem
+        {
+            self.notify(&problem);
+        }
+    }
+
     fn notify(&self, message: &str) {
         self.notice.set_message(message.into());
         let _ = self.notice.show();
@@ -222,7 +269,7 @@ impl App {
         let overlay = ui::Overlay::new()?;
         overlay.set_monitor_width(monitor.w);
         overlay.set_monitor_height(monitor.h);
-        overlay.set_shortcuts(view::shortcuts(&self.config.hotkeys));
+        overlay.set_shortcuts(view::shortcuts(&self.config.borrow().hotkeys));
 
         let weak = overlay.as_weak();
         overlay.on_pointer(move |kind, right_button, x, y| {
@@ -337,7 +384,7 @@ impl App {
                         if event.state == ElementState::Pressed =>
                     {
                         let mut action = None;
-                        with_app(|a| action = a.keymap.action(modifiers, &event.logical_key, event.physical_key));
+                        with_app(|a| action = a.keymap.borrow().action(modifiers, &event.logical_key, event.physical_key));
                         if let Some(action) = action {
                             // Repeats count too: a key can be stuck since an earlier capture if
                             // a virtual machine got its release, and is then marked as repeated
@@ -437,7 +484,7 @@ impl App {
         if action == Action::Edit {
             return self.edit();
         }
-        let config = self.config.clone();
+        let config = self.config.borrow().clone();
         let (id, monitors, shots, area) = {
             let mut session = self.session.borrow_mut();
             let Some(s) = session.as_mut() else { return };
