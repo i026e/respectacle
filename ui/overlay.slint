@@ -1,0 +1,210 @@
+// Positions of the eight handles, in physical pixels relative to the monitor
+export struct HandleLines {
+    left: int,
+    center-x: int,
+    right: int,
+    top: int,
+    center-y: int,
+    bottom: int,
+}
+
+component Pill inherits Rectangle {
+    in property <string> text;
+    in property <length> font-size: 13px;
+    width: label.preferred-width + 16px;
+    height: label.preferred-height + 8px;
+    background: #232629e6;
+    border-radius: 4px;
+    label := Text {
+        text: root.text;
+        color: white;
+        font-size: root.font-size;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+component Handle inherits Rectangle {
+    in property <int> px;
+    in property <int> py;
+    width: 12px;
+    height: 12px;
+    x: px * 1phx - self.width / 2;
+    y: py * 1phx - self.height / 2;
+    border-radius: self.width / 2;
+    background: #3daee9;
+    border-width: 1px;
+    border-color: white;
+}
+
+export component Overlay inherits Window {
+    title: "Screenshooter";
+    icon: @image-url("icon.svg");
+    no-frame: true;
+    always-on-top: true;
+    background: black;
+
+    in property <image> shot;
+    in property <int> monitor-width;
+    in property <int> monitor-height;
+
+    // Selection in physical pixels, relative to this monitor
+    in property <int> sel-x;
+    in property <int> sel-y;
+    in property <int> sel-width;
+    in property <int> sel-height;
+    in property <HandleLines> handles;
+    in property <bool> dragging;
+    in property <bool> show-size;
+    // 0 cross, 1 grab, 2 diagonal \, 3 diagonal /, 4 vertical, 5 horizontal
+    in property <int> cursor-shape;
+
+    in property <bool> show-magnifier;
+    in property <image> magnified;
+    in property <int> magnifier-x;
+    in property <int> magnifier-y;
+
+    // kind: 0 move, 1 press, 2 release
+    callback pointer(kind: int, right-button: bool, x: length, y: length);
+    // direction: 0 left, 1 right, 2 up, 3 down
+    callback arrow(direction: int, pressed: bool, alt: bool, shift: bool);
+    callback shift-changed(held: bool);
+    callback cancel();
+
+    property <bool> has-selection: sel-width > 0 && sel-height > 0;
+    property <length> x0: max(0px, min(root.width, sel-x * 1phx));
+    property <length> y0: max(0px, min(root.height, sel-y * 1phx));
+    property <length> x1: max(0px, min(root.width, (sel-x + sel-width) * 1phx));
+    property <length> y1: max(0px, min(root.height, (sel-y + sel-height) * 1phx));
+
+    forward-focus: keys;
+
+    Image {
+        x: 0;
+        y: 0;
+        width: root.monitor-width * 1phx;
+        height: root.monitor-height * 1phx;
+        source: root.shot;
+        image-fit: fill;
+    }
+
+    if !root.has-selection: Rectangle {
+        background: #00000040;
+        Pill { text: "Click and drag to select an area. Esc cancels."; font-size: 18px; }
+    }
+
+    if root.has-selection: Rectangle {
+        property <brush> shade: #00000080;
+        Rectangle { x: 0; y: 0; width: root.width; height: root.y0; background: shade; }
+        Rectangle { x: 0; y: root.y1; width: root.width; height: root.height - root.y1; background: shade; }
+        Rectangle { x: 0; y: root.y0; width: root.x0; height: root.y1 - root.y0; background: shade; }
+        Rectangle { x: root.x1; y: root.y0; width: root.width - root.x1; height: root.y1 - root.y0; background: shade; }
+        Rectangle {
+            x: root.sel-x * 1phx;
+            y: root.sel-y * 1phx;
+            width: root.sel-width * 1phx;
+            height: root.sel-height * 1phx;
+            border-width: 1phx;
+            border-color: #3daee9;
+        }
+
+        if !root.dragging: Rectangle {
+            Handle { px: root.handles.left; py: root.handles.top; }
+            Handle { px: root.handles.right; py: root.handles.top; }
+            Handle { px: root.handles.right; py: root.handles.bottom; }
+            Handle { px: root.handles.left; py: root.handles.bottom; }
+            Handle { px: root.handles.center-x; py: root.handles.top; }
+            Handle { px: root.handles.right; py: root.handles.center-y; }
+            Handle { px: root.handles.center-x; py: root.handles.bottom; }
+            Handle { px: root.handles.left; py: root.handles.center-y; }
+        }
+
+        if root.show-size: size := Pill {
+            property <length> gap: 14px;
+            text: root.sel-width + " × " + root.sel-height;
+            x: max(0px, min(root.width - self.width, (root.x0 + root.x1 - self.width) / 2));
+            // Above the selection and its handles, else below, else inside
+            property <length> above: min(root.y0, root.handles.top * 1phx) - self.height - gap;
+            property <length> below: max(root.y1, root.handles.bottom * 1phx) + gap;
+            y: above >= 0 ? above
+                : below + self.height <= root.height ? below
+                : max(root.y0, root.handles.top * 1phx) + gap;
+        }
+    }
+
+    TouchArea {
+        mouse-cursor: root.cursor-shape == 1 ? (self.pressed ? MouseCursor.grabbing : MouseCursor.grab)
+            : root.cursor-shape == 2 ? MouseCursor.nwse-resize
+            : root.cursor-shape == 3 ? MouseCursor.nesw-resize
+            : root.cursor-shape == 4 ? MouseCursor.ns-resize
+            : root.cursor-shape == 5 ? MouseCursor.ew-resize
+            : MouseCursor.crosshair;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.move) {
+                root.pointer(0, false, self.mouse-x, self.mouse-y);
+            } else if (e.button == PointerEventButton.left || e.button == PointerEventButton.right) {
+                root.pointer(e.kind == PointerEventKind.down ? 1 : 2, e.button == PointerEventButton.right, self.mouse-x, self.mouse-y);
+            }
+        }
+    }
+
+    if root.show-magnifier: Rectangle {
+        property <length> gap: 24px;
+        property <length> fx: root.magnifier-x * 1phx;
+        property <length> fy: root.magnifier-y * 1phx;
+        width: 172px;
+        height: 172px;
+        x: fx + gap + self.width <= root.width ? fx + gap : fx - gap - self.width;
+        y: fy + gap + self.height <= root.height ? fy + gap : fy - gap - self.height;
+        background: #3daee9;
+        Image {
+            width: 168px;
+            height: 168px;
+            source: root.magnified;
+            image-fit: fill;
+            image-rendering: pixelated;
+        }
+        // Marks the centre pixel: 21 source pixels at 8px each
+        Rectangle {
+            width: 10px;
+            height: 10px;
+            border-width: 1px;
+            border-color: #3daee9;
+        }
+    }
+
+    keys := FocusScope {
+        function direction(text: string) -> int {
+            return text == Key.LeftArrow ? 0 : text == Key.RightArrow ? 1 : text == Key.UpArrow ? 2 : text == Key.DownArrow ? 3 : -1;
+        }
+        function is-shift(text: string) -> bool {
+            return text == Key.Shift || text == Key.ShiftR;
+        }
+        key-pressed(e) => {
+            if (e.text == Key.Escape) {
+                root.cancel();
+                return accept;
+            }
+            if (is-shift(e.text)) {
+                root.shift-changed(true);
+                return accept;
+            }
+            if (direction(e.text) >= 0) {
+                root.arrow(direction(e.text), true, e.modifiers.alt, e.modifiers.shift);
+                return accept;
+            }
+            reject
+        }
+        key-released(e) => {
+            if (is-shift(e.text)) {
+                root.shift-changed(false);
+                return accept;
+            }
+            if (direction(e.text) >= 0) {
+                root.arrow(direction(e.text), false, e.modifiers.alt, e.modifiers.shift);
+                return accept;
+            }
+            reject
+        }
+    }
+}

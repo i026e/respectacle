@@ -1,0 +1,195 @@
+use std::ffi::c_void;
+
+use super::Pixels;
+use crate::geometry::{Point, Rect};
+use slint::Rgba8Pixel;
+use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use slint::winit_030::winit::window::Window;
+use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, POINT, RECT};
+use windows::Win32::Graphics::Dwm::*;
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetForegroundWindow};
+use windows::core::{BOOL, Result as WinResult, w};
+
+impl From<RECT> for Rect {
+    fn from(r: RECT) -> Self {
+        Rect::from_edges(r.left, r.top, r.right, r.bottom)
+    }
+}
+
+pub struct InstanceGuard(HANDLE);
+
+impl Drop for InstanceGuard {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
+
+/// `None` when another instance is already running.
+pub fn single_instance() -> Option<InstanceGuard> {
+    unsafe {
+        let handle = CreateMutexW(None, false, w!("Local\\ScreenshooterSingleInstance")).ok()?;
+        let exists = GetLastError() == ERROR_ALREADY_EXISTS;
+        let guard = InstanceGuard(handle);
+        (!exists).then_some(guard)
+    }
+}
+
+pub fn cursor() -> Point {
+    let mut p = POINT::default();
+    unsafe {
+        let _ = GetCursorPos(&mut p);
+    }
+    Point { x: p.x, y: p.y }
+}
+
+/// Visible bounds of the foreground window, without its shadow.
+pub fn active_window() -> Option<Rect> {
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_invalid() {
+            return None;
+        }
+        let mut r = RECT::default();
+        DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            &mut r as *mut RECT as *mut c_void,
+            size_of::<RECT>() as u32,
+        )
+        .ok()?;
+        Some(r.into())
+    }
+}
+
+unsafe extern "system" fn add_monitor(_: HMONITOR, _: HDC, rect: *mut RECT, out: LPARAM) -> BOOL {
+    unsafe { (*(out.0 as *mut Vec<Rect>)).push((*rect).into()) };
+    true.into()
+}
+
+pub fn monitors() -> Vec<Rect> {
+    let mut out: Vec<Rect> = Vec::new();
+    unsafe {
+        let _ = EnumDisplayMonitors(None, None, Some(add_monitor), LPARAM(&mut out as *mut Vec<Rect> as isize));
+    }
+    out
+}
+
+/// One image per monitor, all taken with a single blit.
+pub fn capture(monitors: &[Rect]) -> Result<Vec<Pixels>, String> {
+    let area = monitors.iter().fold(Rect::default(), |a, m| a.union(m));
+    if area.is_empty() {
+        return Err("No monitor found.".into());
+    }
+    unsafe {
+        let screen = GetDC(None);
+        let dc = CreateCompatibleDC(Some(screen));
+        let result = blit(screen, dc, area, monitors);
+        let _ = DeleteDC(dc);
+        ReleaseDC(None, screen);
+        result.map_err(|e| format!("The screen could not be captured: {e}"))
+    }
+}
+
+unsafe fn blit(screen: HDC, dc: HDC, area: Rect, monitors: &[Rect]) -> WinResult<Vec<Pixels>> {
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: area.w,
+            biHeight: -area.h, // negative: top-down rows
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    unsafe {
+        let mut bits: *mut c_void = std::ptr::null_mut();
+        let bitmap = CreateDIBSection(Some(screen), &info, DIB_RGB_COLORS, &mut bits, None, 0)?;
+        let previous = SelectObject(dc, bitmap.into());
+        let copied = BitBlt(dc, 0, 0, area.w, area.h, Some(screen), area.x, area.y, SRCCOPY);
+        let images = copied.map(|()| {
+            let _ = GdiFlush();
+            let all = std::slice::from_raw_parts(bits as *const [u8; 4], area.w as usize * area.h as usize);
+            monitors.iter().map(|m| cut_out(all, area, *m)).collect()
+        });
+        SelectObject(dc, previous);
+        let _ = DeleteObject(bitmap.into());
+        images
+    }
+}
+
+fn cut_out(bgrx: &[[u8; 4]], area: Rect, monitor: Rect) -> Pixels {
+    let (width, height) = (monitor.w as usize, monitor.h as usize);
+    let mut image = Pixels::new(width as u32, height as u32);
+    let left = (monitor.x - area.x) as usize;
+    let top = (monitor.y - area.y) as usize;
+    let source_rows = bgrx.chunks_exact(area.w as usize).skip(top);
+    for (row, source) in image.make_mut_slice().chunks_exact_mut(width).zip(source_rows) {
+        for (pixel, s) in row.iter_mut().zip(&source[left..left + width]) {
+            *pixel = Rgba8Pixel { r: s[2], g: s[1], b: s[0], a: 255 };
+        }
+    }
+    image
+}
+
+pub fn snipping_tool_uses_print_screen() -> bool {
+    let mut value = 0u32;
+    let mut size = size_of::<u32>() as u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Control Panel\\Keyboard"),
+            w!("PrintScreenKeyForSnippingEnabled"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some(&mut value as *mut u32 as *mut c_void),
+            Some(&mut size),
+        )
+    };
+    status.is_ok() && value != 0
+}
+
+/// Blocks until everything drawn so far is on its way to the screen.
+pub fn wait_for_compositor() {
+    unsafe {
+        let _ = DwmFlush();
+    }
+}
+
+pub struct OverlayWindow(HWND);
+
+impl OverlayWindow {
+    pub fn new(window: &Window) -> Result<Self, String> {
+        let hwnd = match window.window_handle().map(|h| h.as_raw()) {
+            Ok(RawWindowHandle::Win32(h)) => HWND(h.hwnd.get() as *mut c_void),
+            _ => return Err("The overlay has no native window.".into()),
+        };
+        let overlay = Self(hwnd);
+        overlay.set(DWMWA_TRANSITIONS_FORCEDISABLED, 1);
+        overlay.set(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND.0);
+        Ok(overlay)
+    }
+
+    /// A cloaked window is drawn but not displayed.
+    pub fn cloak(&self, on: bool) {
+        self.set(DWMWA_CLOAK, on.into());
+    }
+
+    fn set(&self, attribute: DWMWINDOWATTRIBUTE, value: i32) {
+        // Attributes unknown to older Windows versions fail, which is harmless
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                self.0,
+                attribute,
+                &value as *const i32 as *const c_void,
+                size_of::<i32>() as u32,
+            );
+        }
+    }
+}

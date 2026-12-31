@@ -7,11 +7,11 @@ Windows comes first. Linux follows once the Windows version is complete.
 
 | Topic | Decision |
 |---|---|
-| UI toolkit | Slint |
+| UI toolkit | Slint with its software renderer (see Phase 0 results) |
 | Platforms | Windows first, then Linux |
 | Licence | GPL-3.0; Spectacle and Greenshot code may be ported |
 | `PrintScreen` | Freeze the screen, then select an area |
-| `Alt+PrintScreen` | Full screen: the monitor under the cursor |
+| `Alt+PrintScreen` | Full screen: the monitor under the cursor, following it until the first click or arrow key |
 | `Ctrl+PrintScreen` | Active window |
 | After full-screen or window capture | Same overlay, with the area preselected |
 | Annotation | In the overlay, and in a separate editor window (`Ctrl+E`) |
@@ -88,7 +88,7 @@ that another program already owns.
 
 ## 4. Architecture
 
-One crate. Platform code is isolated behind a small trait.
+One crate. Platform code is isolated in one module per system, chosen at compile time.
 
 ```text
 src/
@@ -107,8 +107,9 @@ src/
     effects.rs       blur, pixelate, shadow
   export.rs          encoding, file names
   platform/
-    mod.rs           Platform trait
+    mod.rs           shared types, picks the module
     windows.rs
+    unsupported.rs   stub, so tests run on Linux until phase 7
     linux.rs         phase 7
 ui/
   overlay.slint  editor.slint  toolbar.slint  settings.slint
@@ -129,7 +130,7 @@ Versions checked on 2026-12-31.
 
 | Need | Crate |
 |---|---|
-| UI, tray icon | `slint` 1.19 (`backend-winit`, `system-tray`) |
+| UI, tray icon | `slint` 1.19 (`backend-winit`, `renderer-software`, `system-tray`) |
 | Win32 | `windows` 0.101 |
 | Global hotkeys | `global-hotkey` 0.11 |
 | Clipboard | `arboard` 3.7 |
@@ -140,13 +141,13 @@ Versions checked on 2026-12-31.
 | Config | `serde`, `toml` |
 
 A minimal Slint window using the winit backend was cross-built from this Linux machine to
-`x86_64-pc-windows-gnu`. It has **not** been run on Windows.
+`x86_64-pc-windows-gnu` and confirmed working on Windows.
 
 ## 5. Windows implementation
 
 | Feature | API | Reference |
 |---|---|---|
-| Screen capture | `BitBlt` with `SRCCOPY \| CAPTUREBLT`, per monitor | Greenshot `GdiCaptureBackend.cs` |
+| Screen capture | one `BitBlt` with `SRCCOPY` for all monitors | Greenshot `GdiCaptureBackend.cs` |
 | Monitors | `EnumDisplayMonitors`, `MonitorFromPoint` | - |
 | Active window bounds | `GetForegroundWindow`, `DwmGetWindowAttribute(DWMWA_EXTENDED_FRAME_BOUNDS)` | Greenshot `WindowsGraphicsCaptureInterop.cs` |
 | Global hotkeys | `RegisterHotKey`; low-level hook only if this fails | Greenshot `HotkeyManager.cs` (uses a hook) |
@@ -172,6 +173,29 @@ A throwaway prototype that answers:
 
 **Gate:** if Slint fails 2 or 4 and cannot be fixed, switch to egui, your pure-Rust fallback.
 Only the `ui/` layer would change.
+
+#### Results (2026-12-31, two 1920x1080 monitors at 100%, one left of the primary)
+
+| Question | Result |
+|---|---|
+| 1. Hotkeys | All three registered; Snipping Tool's `PrintScreen` setting was off |
+| 2. Overlay | Covers both monitors and takes keyboard focus |
+| 3. Time to visible overlay | OpenGL 111-184 ms (12 runs), software 118-138 ms (3 runs) |
+| 4. Dragging | About 8 ms per frame with both renderers |
+
+Creating the windows after the key press took 0.8-1.5 s and made the monitors blink black.
+The working design:
+
+- One overlay window per monitor is created at start-up and kept hidden.
+- On capture the windows are shown *cloaked* (`DWMWA_CLOAK`), so they draw without being visible,
+  then all are uncloaked together.
+- The windows do not use fullscreen mode.
+- The software renderer is used: equally fast here, and independent of OpenGL drivers.
+
+**Not tested:** 4K, overlay scaling above 100%, mixed DPI, Snipping Tool's setting turned on.
+
+**Unexplained:** the first prototype was once reported to select the wrong monitor for
+`Alt+PrintScreen`. All 10 logged selections in the second prototype were correct.
 
 ### Phase 1: capture and select
 

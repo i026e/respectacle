@@ -1,0 +1,36 @@
+import { Button } from "std-widgets.slint";
+
+export { Overlay, HandleLines } from "overlay.slint";
+
+export component Tray inherits SystemTrayIcon {
+    icon: @image-url("icon.svg");
+    tooltip: "Screenshooter";
+    title: "Screenshooter";
+    callback capture-area();
+    callback capture-monitor();
+    callback quit();
+    clicked => { root.capture-area(); }
+    Menu {
+        MenuItem { title: "Capture area"; activated => { root.capture-area(); } }
+        MenuItem { title: "Capture full screen"; activated => { root.capture-monitor(); } }
+        MenuSeparator { }
+        MenuItem { title: "Quit"; activated => { root.quit(); } }
+    }
+}
+
+export component Notice inherits Window {
+    title: "Screenshooter";
+    icon: @image-url("icon.svg");
+    always-on-top: true;
+    in property <string> message;
+    callback dismiss();
+    VerticalLayout {
+        padding: 16px;
+        spacing: 16px;
+        Text { text: root.message; wrap: word-wrap; preferred-width: 420px; }
+        HorizontalLayout {
+            alignment: end;
+            Button { text: "OK"; primary: true; clicked => { root.dismiss(); } }
+        }
+    }
+}
