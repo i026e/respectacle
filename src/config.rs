@@ -231,7 +231,7 @@ impl Hotkeys {
 
 /// Where all settings files are.
 pub fn folder() -> Option<PathBuf> {
-    choose_folder(program_folder(), dirs::config_dir().map(|d| d.join("Screenshooter")))
+    choose_folder(program_folder(), dirs::config_dir().map(|d| d.join("Respectacle")))
 }
 
 pub fn is_portable() -> bool {
@@ -273,7 +273,7 @@ mod tests {
 
     #[test]
     fn a_settings_file_next_to_the_program_makes_it_portable() {
-        let program = std::env::temp_dir().join(format!("screenshooter-portable-{}", std::process::id()));
+        let program = std::env::temp_dir().join(format!("respectacle-portable-{}", std::process::id()));
         fs::create_dir_all(&program).unwrap();
         let user = PathBuf::from("user");
         let choose = || choose_folder(Some(program.clone()), Some(user.clone()));
@@ -302,7 +302,7 @@ mod tests {
 
     #[test]
     fn an_unusable_settings_file_is_kept_as_a_backup() {
-        let folder = std::env::temp_dir().join(format!("screenshooter-backup-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("respectacle-backup-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
         let path = folder.join(FILE);
         fs::write(&path, "nonsense").unwrap();

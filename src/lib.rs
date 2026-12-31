@@ -28,14 +28,14 @@ use slint::PlatformError;
 
 /// The program in the tray: captures the screen and shows the overlay.
 #[unsafe(no_mangle)]
-pub extern "C" fn screenshooter_run_capture() -> i32 {
+pub extern "C" fn respectacle_run_capture() -> i32 {
     let Some(_guard) = platform::single_instance() else { return 0 };
     exit_code(app::run())
 }
 
 /// The editor window. A separate program, so that it only uses memory while it is open.
 #[unsafe(no_mangle)]
-pub extern "C" fn screenshooter_run_editor() -> i32 {
+pub extern "C" fn respectacle_run_editor() -> i32 {
     exit_code(editor::run())
 }
 

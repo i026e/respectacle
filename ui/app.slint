@@ -8,8 +8,8 @@ export { Layer, ToolState } from "tools.slint";
 
 export component Tray inherits SystemTrayIcon {
     icon: @image-url("icon.svg");
-    tooltip: "Screenshooter";
-    title: "Screenshooter";
+    tooltip: "Respectacle";
+    title: "Respectacle";
     callback capture-area();
     callback capture-monitor();
     callback settings();
@@ -25,7 +25,7 @@ export component Tray inherits SystemTrayIcon {
 }
 
 export component Notice inherits Window {
-    title: "Screenshooter";
+    title: "Respectacle";
     icon: @image-url("icon.svg");
     always-on-top: true;
     in property <string> message;

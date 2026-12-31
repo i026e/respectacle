@@ -111,7 +111,7 @@ pub fn run() -> Result<(), PlatformError> {
 
 fn show_hint() -> Result<(), PlatformError> {
     let window = ui::Notice::new()?;
-    window.set_message("Take a screenshot with Screenshooter and choose \"Edit\" to open it here.".into());
+    window.set_message("Take a screenshot with Respectacle and choose \"Edit\" to open it here.".into());
     let weak = window.as_weak();
     window.on_dismiss(move || {
         if let Some(window) = weak.upgrade() {

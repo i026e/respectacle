@@ -78,7 +78,7 @@ fn copy(image: &RgbaImage) -> Result<(), String> {
 
 /// Holds the files given to other programs by "Open with".
 fn temporary_folder() -> PathBuf {
-    std::env::temp_dir().join("Screenshooter")
+    std::env::temp_dir().join("Respectacle")
 }
 
 /// Other programs may still use recent files, so only old ones are removed.

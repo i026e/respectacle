@@ -38,7 +38,7 @@ impl Handoff {
         let failed = |e: io::Error| format!("The editor could not be started: {e}");
         let program = std::env::current_exe()
             .map_err(failed)?
-            .with_file_name(format!("screenshooter-editor{}", std::env::consts::EXE_SUFFIX));
+            .with_file_name(format!("respectacle-editor{}", std::env::consts::EXE_SUFFIX));
         let mut editor = Command::new(program)
             .arg(ARGUMENT)
             .stdin(Stdio::piped())

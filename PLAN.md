@@ -1,4 +1,4 @@
-# Screenshooter: implementation plan
+# Respectacle: implementation plan
 
 A Rust application for taking and annotating screenshots, modelled on KDE Spectacle.
 Windows comes first. Linux follows once the Windows version is complete.
@@ -22,7 +22,7 @@ Windows comes first. Linux follows once the Windows version is complete.
 | Action with nothing selected | Uses all monitors, like Spectacle |
 | Configuration | Settings window (tray menu) backed by a TOML file; changes apply on OK, comments in the file are kept |
 | Start with Windows | Off by default; hidden in portable mode |
-| Settings folder | The program's own folder if `config.toml` is there (portable mode), otherwise `%APPDATA%\Screenshooter` |
+| Settings folder | The program's own folder if `config.toml` is there (portable mode), otherwise `%APPDATA%\Respectacle` |
 | Packaging | Two programs in one folder, capture and editor, sharing one library (from phase 4) |
 | Drawing in the overlay | Anywhere on the screen, like Spectacle; clicking the active tool again returns to adjusting the selection |
 | Tool options in the overlay | Line width, line colour and fill colour; shadows follow in phase 4 |
@@ -106,9 +106,9 @@ One crate. Platform code is isolated in one module per system, chosen at compile
 It builds two small programs and one library, which must stay in the same folder and come from
 the same build. The editor is a separate program so that it only uses memory while it is open:
 
-- `screenshooter.exe`: tray, hotkeys, capture and overlay, including its drawing tools.
-- `screenshooter-editor.exe`: the editor window, started by `Ctrl+E`.
-- `screenshooter_core.dll`: all the code. Each program calls one C function in it, because a Rust
+- `respectacle.exe`: tray, hotkeys, capture and overlay, including its drawing tools.
+- `respectacle-editor.exe`: the editor window, started by `Ctrl+E`.
+- `respectacle_core.dll`: all the code. Each program calls one C function in it, because a Rust
   `dylib` would also need Rust's runtime and libgcc as separate DLLs.
 
 On Linux the library is linked into both programs for now; phase 7 decides about a `.so`.

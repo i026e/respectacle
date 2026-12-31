@@ -135,7 +135,7 @@ mod tests {
 
     #[test]
     fn saving_keeps_existing_files_and_follows_the_extension() {
-        let folder = std::env::temp_dir().join(format!("screenshooter-test-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("respectacle-test-{}", std::process::id()));
         let image = RgbaImage::from_pixel(8, 8, image::Rgba([10, 200, 30, 255]));
 
         let first = save_new(&image, &folder, "shot", Format::Png).unwrap();

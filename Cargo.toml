@@ -1,5 +1,5 @@
 [package]
-name = "screenshooter"
+name = "respectacle"
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-only"
@@ -7,7 +7,7 @@ build = "build.rs"
 
 # Windows: a DLL shared by both programs. Elsewhere it is linked into each of them.
 [lib]
-name = "screenshooter_core"
+name = "respectacle_core"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]

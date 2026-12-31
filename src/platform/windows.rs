@@ -46,7 +46,7 @@ impl Drop for InstanceGuard {
 /// `None` when another instance is already running.
 pub fn single_instance() -> Option<InstanceGuard> {
     unsafe {
-        let handle = CreateMutexW(None, false, w!("Local\\ScreenshooterSingleInstance")).ok()?;
+        let handle = CreateMutexW(None, false, w!("Local\\RespectacleSingleInstance")).ok()?;
         let exists = GetLastError() == ERROR_ALREADY_EXISTS;
         let guard = InstanceGuard(handle);
         (!exists).then_some(guard)
@@ -173,7 +173,7 @@ const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 /// Where Task Manager and the Settings app note which of these programs the user turned off.
 const RUN_APPROVED: PCWSTR =
     w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run");
-const RUN_VALUE: PCWSTR = w!("Screenshooter");
+const RUN_VALUE: PCWSTR = w!("Respectacle");
 
 /// Whether this copy of the program starts with Windows.
 pub fn autostart() -> Option<bool> {
