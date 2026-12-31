@@ -91,6 +91,7 @@ All of these are configurable.
 | Overlay and editor | Save as | `Ctrl+Shift+S` |
 | Overlay and editor | Copy image | `Ctrl+C` |
 | Overlay and editor | Open with | `Ctrl+O` |
+| Editor | Open a picture (phase 6a) | `Ctrl+Shift+O` |
 | Overlay | Open editor | `Ctrl+E` |
 | Overlay | Cancel | `Esc` |
 | Overlay and editor | Undo / redo | `Ctrl+Z` / `Ctrl+Shift+Z` |
@@ -255,7 +256,7 @@ Document, renderer, undo/redo. Freehand, highlighter, line, arrow, rectangle and
 
 Done: two programs and a shared library, editor window, `Ctrl+E` handover, zoom.
 
-Postponed until after phase 5: select, crop, text, number, blur, pixelate, shadows.
+Postponed: select, crop, number, blur, pixelate, shadows. Text moved to phase 6a.
 
 **Done when** every tool in section 2 works and the shared keys behave as in the overlay.
 
@@ -280,6 +281,22 @@ Application icon, manifest, portable zip, README, licence notices, release build
 - `about.toml` and `about.hbs` define the list of third-party licences.
 
 **Done when** the zip published on GitHub works on Windows.
+
+### Phase 6a: text, standalone editor, portable switch
+
+- **Text:** entering text in both the overlay and the editor.
+- **Standalone editor:** `respectacle-editor.exe` started on its own shows File > Open
+  (`Ctrl+Shift+O`) to open a picture.
+- **Paste:** the editor accepts a picture from the clipboard. If a picture is already open, the pasted
+  one is added on top as a movable annotation, which needs the moving part of the Select tool.
+- **Portable / Local switch in the settings window:** moves the TOML files (`config.toml` and
+  `tools.toml`) between `%APPDATA%\Respectacle` and the folder with the programs.
+  - Switching to portable mode turns "Start with Windows" off.
+  - If the target folder already has settings, it asks: use those, overwrite them or cancel.
+  - If the target folder cannot be written to, it shows an error and changes nothing (proposed).
+
+**Done when** text looks the same in the preview and the saved file, the editor can open and paste
+pictures without a screenshot, and the settings survive switching in both directions.
 
 ### Phase 7: Linux
 
