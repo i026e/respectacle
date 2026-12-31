@@ -64,7 +64,7 @@ cargo build-windows --release
 
 `scripts/package.sh` also makes the zip; it needs `cargo-about` and `zip`.
 
-To publish a release, set the version in `Cargo.toml`, commit it and push a tag such as `v0.1.0`.
+To publish a release, set the version in `Cargo.toml`, commit it and push a tag such as `v0.1.1`.
 
 Capturing does not work on Linux yet.
 

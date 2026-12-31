@@ -272,8 +272,11 @@ Application icon, manifest, portable zip, README, licence notices, release build
 
 - `build.rs` embeds the files in `windows/` into both programs. `windows/icon.ico` was made from `ui/icon.svg`.
 - `scripts/package.sh` builds the zip, both locally and on GitHub.
-- `.github/workflows/release.yml` runs the tests and publishes the zip for a tag such as `v0.1.0`,
+- `.github/workflows/release.yml` runs the tests and publishes the zip for a tag such as `v0.1.1`,
   which must match the version in `Cargo.toml`.
+- Before publishing, `scripts/smoke-test.ps1` checks on a Windows runner that both programs start.
+- Rust 1.101 with the MinGW linker of Ubuntu 24.04 (binutils 2.41) makes programs that crash at start,
+  as in `v0.1.0`. The workflow therefore builds on Ubuntu 26.04 with a fixed Rust version.
 - `about.toml` and `about.hbs` define the list of third-party licences.
 
 **Done when** the zip published on GitHub works on Windows.
