@@ -5,6 +5,7 @@ use std::time::Duration;
 use std::{fs, thread};
 
 use crate::config::Config;
+use crate::platform::WindowId;
 use crate::ui::Action;
 use crate::{export, platform};
 use image::RgbaImage;
@@ -13,28 +14,40 @@ const CLIPBOARD_ATTEMPTS: u32 = 10;
 const KEEP_TEMPORARY_FILES: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Blocks until the action is complete, including its dialog.
-/// `false` means that the user cancelled the dialog.
-pub fn perform(action: Action, image: &RgbaImage, config: &Config) -> Result<bool, String> {
-    let name = export::file_name(&config.file_name, chrono::Local::now());
+/// Returns what to tell the user, or `None` if they cancelled the dialog.
+/// `name` is the file name without extension. `owner` is the window that the dialog belongs to and blocks.
+pub fn perform(
+    action: Action,
+    image: &RgbaImage,
+    name: &str,
+    config: &Config,
+    owner: Option<WindowId>,
+) -> Result<Option<String>, String> {
+    let saved = |path: PathBuf| Some(format!("Saved as {}", path.display()));
     match action {
-        Action::Save => export::save_new(image, &config.save_folder(), &name).map(|_| true),
+        Action::Save => export::save_new(image, &config.save_folder(), name).map(saved),
         Action::SaveAs => {
-            let path = rfd::FileDialog::new()
+            let mut dialog = rfd::FileDialog::new()
                 .set_title("Save screenshot as")
                 .set_directory(config.save_folder())
                 .set_file_name(format!("{name}.png"))
                 .add_filter("PNG image", &["png"])
-                .add_filter("JPEG image", &["jpg", "jpeg"])
-                .save_file();
-            match path {
-                Some(path) => export::save_to(image, &path).map(|()| true),
-                None => Ok(false),
+                .add_filter("JPEG image", &["jpg", "jpeg"]);
+            if let Some(owner) = &owner {
+                dialog = dialog.set_parent(owner);
+            }
+            match dialog.save_file() {
+                Some(path) => export::save_to(image, &path).map(|()| saved(path)),
+                None => Ok(None),
             }
         }
-        Action::Copy => copy(image).map(|()| true),
-        Action::OpenWith => platform::open_with(&export::save_new(image, &temporary_folder(), &name)?),
+        Action::Copy => copy(image).map(|()| Some("Copied".into())),
+        Action::OpenWith => {
+            let opened = platform::open_with(&export::save_new(image, &temporary_folder(), name)?)?;
+            Ok(opened.then(|| "Opened".into()))
+        }
         // Handled by the window itself
-        Action::Cancel | Action::Undo | Action::Redo => Ok(true),
+        Action::Edit | Action::Cancel | Action::Undo | Action::Redo => Ok(None),
     }
 }
 

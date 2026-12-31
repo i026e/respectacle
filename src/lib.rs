@@ -7,19 +7,23 @@ mod actions;
 mod annotation;
 mod app;
 mod config;
+mod editor;
 mod export;
 mod geometry;
+mod handoff;
 mod hotkeys;
 mod keymap;
 mod magnifier;
 mod platform;
 mod selection;
+mod view;
+mod zoom;
 
 mod ui {
     slint::include_modules!();
 }
 
-use slint::{ComponentHandle, PlatformError};
+use slint::PlatformError;
 
 /// The program in the tray: captures the screen and shows the overlay.
 #[unsafe(no_mangle)]
@@ -31,7 +35,7 @@ pub extern "C" fn screenshooter_run_capture() -> i32 {
 /// The editor window. A separate program, so that it only uses memory while it is open.
 #[unsafe(no_mangle)]
 pub extern "C" fn screenshooter_run_editor() -> i32 {
-    exit_code(run_editor())
+    exit_code(editor::run())
 }
 
 fn exit_code(result: Result<(), PlatformError>) -> i32 {
@@ -42,16 +46,4 @@ fn exit_code(result: Result<(), PlatformError>) -> i32 {
             1
         }
     }
-}
-
-fn run_editor() -> Result<(), PlatformError> {
-    let window = ui::Notice::new()?;
-    window.set_message("The editor starts. Its window comes next.".into());
-    let weak = window.as_weak();
-    window.on_dismiss(move || {
-        if let Some(window) = weak.upgrade() {
-            let _ = window.hide();
-        }
-    });
-    window.run()
 }

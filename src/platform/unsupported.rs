@@ -4,6 +4,9 @@ use std::path::Path;
 
 use super::Pixels;
 use crate::geometry::{Point, Rect};
+use slint::winit_030::winit::raw_window_handle::{
+    DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle,
+};
 use slint::winit_030::winit::window::Window;
 
 pub struct InstanceGuard;
@@ -46,6 +49,24 @@ pub fn choose_color(_: WindowId, _: [u8; 3]) -> Option<[u8; 3]> {
 
 #[derive(Clone, Copy)]
 pub struct WindowId;
+
+impl WindowId {
+    pub fn new(_: &Window) -> Option<Self> {
+        None
+    }
+}
+
+impl HasWindowHandle for WindowId {
+    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+        Err(HandleError::NotSupported)
+    }
+}
+
+impl HasDisplayHandle for WindowId {
+    fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
+        Err(HandleError::NotSupported)
+    }
+}
 
 pub struct OverlayWindow;
 

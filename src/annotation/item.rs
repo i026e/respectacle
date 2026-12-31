@@ -46,7 +46,7 @@ pub struct Modifiers {
     pub center: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) enum Segment {
     Line(Point2),
     Curve { control: Point2, end: Point2 },
@@ -55,7 +55,7 @@ pub(super) enum Segment {
 pub(super) type Point2 = (f32, f32);
 
 /// One drawing, in physical pixels on the virtual desktop.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Item {
     pub(super) tool: Tool,
     pub(super) width: f32,

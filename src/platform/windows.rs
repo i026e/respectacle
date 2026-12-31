@@ -1,11 +1,14 @@
 use std::ffi::c_void;
+use std::num::NonZeroIsize;
 use std::path::Path;
 use std::sync::Mutex;
 
 use super::Pixels;
 use crate::geometry::{Point, Rect};
 use slint::Rgba8Pixel;
-use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use slint::winit_030::winit::raw_window_handle::{
+    DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
+};
 use slint::winit_030::winit::window::Window;
 use windows::Win32::Foundation::{
     COLORREF, CloseHandle, ERROR_ALREADY_EXISTS, ERROR_CANCELLED, GetLastError, HANDLE, HWND, LPARAM, POINT, RECT,
@@ -219,15 +222,35 @@ pub fn choose_color(owner: WindowId, [r, g, b]: [u8; 3]) -> Option<[u8; 3]> {
 #[derive(Clone, Copy)]
 pub struct WindowId(isize);
 
+impl WindowId {
+    pub fn new(window: &Window) -> Option<Self> {
+        match window.window_handle().ok()?.as_raw() {
+            RawWindowHandle::Win32(h) => Some(Self(h.hwnd.get())),
+            _ => None,
+        }
+    }
+}
+
+impl HasWindowHandle for WindowId {
+    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+        let handle = Win32WindowHandle::new(NonZeroIsize::new(self.0).ok_or(HandleError::Unavailable)?);
+        // Windows checks window handles, so an outdated one only makes calls fail
+        Ok(unsafe { WindowHandle::borrow_raw(handle.into()) })
+    }
+}
+
+impl HasDisplayHandle for WindowId {
+    fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
+        Ok(DisplayHandle::windows())
+    }
+}
+
 pub struct OverlayWindow(HWND);
 
 impl OverlayWindow {
     pub fn new(window: &Window) -> Result<Self, String> {
-        let hwnd = match window.window_handle().map(|h| h.as_raw()) {
-            Ok(RawWindowHandle::Win32(h)) => HWND(h.hwnd.get() as *mut c_void),
-            _ => return Err("The overlay has no native window.".into()),
-        };
-        let overlay = Self(hwnd);
+        let id = WindowId::new(window).ok_or("The overlay has no native window.")?;
+        let overlay = Self(HWND(id.0 as *mut c_void));
         overlay.set(DWMWA_TRANSITIONS_FORCEDISABLED, 1);
         overlay.set(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND.0);
         Ok(overlay)

@@ -2,12 +2,41 @@ use super::item::Segment;
 use super::{Item, Rgb, Tool};
 use crate::geometry::Rect;
 use crate::platform::Pixels;
+use slint::Rgba8Pixel;
 use tiny_skia::{
     BlendMode, FillRule, LineCap, LineJoin, Paint, Path, PathBuilder, PixmapMut, Stroke, Transform,
 };
 
-/// Draws the item on the opaque image that shows `area`.
+/// Draws the item on the image that shows `area`.
 pub fn draw(item: &Item, image: &mut Pixels, area: Rect) {
+    // Screenshots are opaque except for gaps between monitors
+    let part = item.bounds().intersection(&area);
+    let translucent = !part.is_empty() && pixels_of(image, part, area).any(|p| p.a < 255);
+    if translucent {
+        for p in pixels_of(image, part, area) {
+            let multiply = |c: u8| ((u32::from(c) * u32::from(p.a) + 127) / 255) as u8;
+            (p.r, p.g, p.b) = (multiply(p.r), multiply(p.g), multiply(p.b));
+        }
+    }
+    draw_premultiplied(item, image, area);
+    if translucent {
+        for p in pixels_of(image, part, area).filter(|p| p.a > 0) {
+            let a = u32::from(p.a);
+            let divide = |c: u8| ((u32::from(c) * 255 + a / 2) / a).min(255) as u8;
+            (p.r, p.g, p.b) = (divide(p.r), divide(p.g), divide(p.b));
+        }
+    }
+}
+
+fn pixels_of(image: &mut Pixels, part: Rect, area: Rect) -> impl Iterator<Item = &mut Rgba8Pixel> {
+    let left = (part.x - area.x) as usize;
+    let rows = image.make_mut_slice().chunks_exact_mut(area.w as usize);
+    rows.skip((part.y - area.y) as usize)
+        .take(part.h as usize)
+        .flat_map(move |row| &mut row[left..left + part.w as usize])
+}
+
+fn draw_premultiplied(item: &Item, image: &mut Pixels, area: Rect) {
     let (width, height) = (image.width(), image.height());
     let Some(mut target) = PixmapMut::from_bytes(image.make_mut_bytes(), width, height) else { return };
     let transform = Transform::from_translate(-area.x as f32, -area.y as f32);
@@ -37,13 +66,8 @@ pub fn draw(item: &Item, image: &mut Pixels, area: Rect) {
     }
 }
 
-/// The part of `image` that the item changes, with the item on it.
-/// Shown above the image while drawing, so that the image itself stays as it is.
-pub fn layer(item: &Item, image: &Pixels, area: Rect) -> Option<(Pixels, Rect)> {
-    let part = item.bounds().intersection(&area);
-    if part.is_empty() {
-        return None;
-    }
+/// `part` of the image that shows `area`, with the item on it.
+pub fn layer(item: &Item, image: &Pixels, area: Rect, part: Rect) -> Pixels {
     let mut pixels = Pixels::new(part.w as u32, part.h as u32);
     let left = (part.x - area.x) as usize;
     let rows = image.as_slice().chunks_exact(area.w as usize).skip((part.y - area.y) as usize);
@@ -51,7 +75,7 @@ pub fn layer(item: &Item, image: &Pixels, area: Rect) -> Option<(Pixels, Rect)> 
         to.copy_from_slice(&from[left..left + part.w as usize]);
     }
     draw(item, &mut pixels, part);
-    Some((pixels, part))
+    pixels
 }
 
 /// The original image with all items on it.
@@ -128,7 +152,6 @@ mod tests {
     use super::*;
     use crate::annotation::{Modifiers, Style};
     use crate::geometry::Point;
-    use slint::Rgba8Pixel;
 
     const AREA: Rect = Rect::new(-50, 10, 120, 90);
 
@@ -157,7 +180,8 @@ mod tests {
             for points in [&[(-20, 30), (0, 60), (30, 45)][..], &[(-60, 0), (10, 50), (90, 120)]] {
                 let item = item(tool, Some([0, 90, 255]), points);
                 let before = background();
-                let (part, rect) = layer(&item, &before, AREA).unwrap();
+                let rect = item.bounds().intersection(&AREA);
+                let part = layer(&item, &before, AREA, rect);
                 let after = redraw(std::slice::from_ref(&item), &before, AREA);
                 assert_ne!(after.as_bytes(), before.as_bytes(), "{tool:?} draws nothing");
 
@@ -193,5 +217,13 @@ mod tests {
     fn a_click_draws_a_dot() {
         let image = redraw(&[item(Tool::Freehand, None, &[(0, 50)])], &background(), AREA);
         assert_eq!(image.as_slice()[(40 * AREA.w + 50) as usize], Rgba8Pixel { r: 255, g: 0, b: 0, a: 255 });
+    }
+
+    #[test]
+    fn drawings_in_a_gap_between_monitors_keep_their_colour() {
+        let image = redraw(&[item(Tool::Arrow, None, &[(-30, 20), (30, 80)])], &Pixels::new(120, 90), AREA);
+        let drawn: Vec<_> = image.as_slice().iter().filter(|p| p.a > 0).collect();
+        assert!(drawn.iter().any(|p| p.a < 255), "the edges are smooth");
+        assert!(drawn.iter().all(|p| (p.r, p.g, p.b) == (255, 0, 0)));
     }
 }

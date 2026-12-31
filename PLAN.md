@@ -16,6 +16,8 @@ Windows comes first. Linux follows once the Windows version is complete.
 | After full-screen or window capture | Same overlay, with the area preselected |
 | Annotation | In the overlay, and in a separate editor window (`Ctrl+E`) |
 | After save, save as, copy, open with | Overlay closes; editor stays open |
+| Editor title and file name | The name is fixed when the editor opens and shown in the title, with `*` while unsaved; further saves add `-2`, `-3` |
+| Closing the editor | Asks "Save, Discard or Cancel" unless the picture was saved or copied as it is now, even if nothing was drawn |
 | `Ctrl+S` | Saves a timestamped PNG to `Pictures/Screenshots`; folder and name are configurable |
 | Action with nothing selected | Uses all monitors, like Spectacle |
 | Configuration | Settings window backed by a TOML file |
@@ -70,6 +72,9 @@ capture all monitors -> overlay on every monitor (frozen image)
 
 It also has undo/redo and zoom. Each tool remembers its last settings.
 
+Zoom starts at 100% and uses Spectacle's steps up to 800%: `Ctrl`+wheel, `Ctrl`+`+` and `Ctrl`+`-`,
+or the buttons. Without an active tool, dragging moves the picture. `Esc` does not close the editor.
+
 ## 3. Hotkeys
 
 All of these are configurable.
@@ -111,13 +116,18 @@ On Linux the library is linked into both programs for now; phase 7 decides about
 src/
   lib.rs             entry points of both programs
   bin/               the two programs; they only call the library
-  app.rs             state: idle -> overlay -> editor
+  app.rs             tray and overlay
+  editor.rs          the editor window
+  handoff.rs         gives a screenshot to the editor through a pipe
+  view.rs            values shown by both the overlay and the editor
+  zoom.rs            zoom steps, scrolling, reduced pictures
   actions.rs         save / save as / copy / open with / cancel (shared)
   keymap.rs          hotkey parsing, matching, conflicts
   config.rs          TOML load, save, defaults
   geometry.rs        physical-pixel rectangles across monitors
   selection.rs       selection and handle logic (no UI)
   annotation/
+    canvas.rs        pictures being drawn on; used by the overlay and the editor
     document.rs      items, undo / redo; crop in phase 4
     item.rs          annotation types; hit testing in phase 4
     styles.rs        last options of every tool
@@ -137,7 +147,8 @@ Principles:
 
 - **The document model does not know about Slint.** The overlay and editor are two views of
   one document, so `Ctrl+E`
-  hands it over. The editor is another process, so the document has to be serialised.
+  hands it over. The editor is another process, so the document is serialised and sent
+  through a pipe with the original picture; nothing is written to disk.
 - **One renderer** draws both the preview and the export, so the saved file matches the screen.
 - **All geometry is in physical pixels.** Conversion to logical units happens only at the UI edge.
 - The item being drawn is a separate small layer, so a 4K image is not re-uploaded on every
@@ -238,7 +249,9 @@ Document, renderer, undo/redo. Freehand, highlighter, line, arrow, rectangle and
 
 ### Phase 4: full editor
 
-Two programs and a shared library first, checked on Windows. Then: editor window, `Ctrl+E` handover, select, crop, text, number, blur, pixelate, shadows, zoom.
+Done: two programs and a shared library, editor window, `Ctrl+E` handover, zoom.
+
+Postponed until after phase 5: select, crop, text, number, blur, pixelate, shadows.
 
 **Done when** every tool in section 2 works and the shared keys behave as in the overlay.
 
@@ -299,8 +312,7 @@ so that repository is needed from phase 3. Ported files keep their original copy
 None of these blocks phase 0.
 
 1. `Ctrl+C` while text is selected in a text annotation: copy the text (proposed) or the image?
-2. Closing the editor with unsaved changes: ask first (proposed) or close silently?
-3. Start with Windows: off by default (proposed)?
+2. Start with Windows: off by default (proposed)?
 
 ## 11. Known bugs
 

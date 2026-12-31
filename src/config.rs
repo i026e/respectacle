@@ -27,6 +27,7 @@ pub struct Hotkeys {
     pub save: String,
     pub save_as: String,
     pub copy: String,
+    pub edit: String,
     pub open_with: String,
     pub cancel: String,
     pub undo: String,
@@ -52,6 +53,7 @@ impl Default for Hotkeys {
             save: "Ctrl+S".into(),
             save_as: "Ctrl+Shift+S".into(),
             copy: "Ctrl+C".into(),
+            edit: "Ctrl+E".into(),
             open_with: "Ctrl+O".into(),
             cancel: "Esc".into(),
             undo: "Ctrl+Z".into(),
@@ -98,8 +100,16 @@ impl Config {
 impl Hotkeys {
     fn check(&self) -> Result<(), String> {
         let global = [&self.capture_area, &self.capture_monitor, &self.capture_window];
-        let local =
-            [&self.save, &self.save_as, &self.copy, &self.open_with, &self.cancel, &self.undo, &self.redo];
+        let local = [
+            &self.save,
+            &self.save_as,
+            &self.copy,
+            &self.edit,
+            &self.open_with,
+            &self.cancel,
+            &self.undo,
+            &self.redo,
+        ];
         for group in [&global[..], &local[..]] {
             let mut seen: Vec<HotKey> = Vec::new();
             for text in group {

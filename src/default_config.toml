@@ -15,10 +15,11 @@ capture_area = "PrintScreen"
 capture_monitor = "Alt+PrintScreen"
 capture_window = "Ctrl+PrintScreen"
 
-# Available while taking a screenshot
+# Available while taking a screenshot and in the editor; edit and cancel only while taking one
 save = "Ctrl+S"
 save_as = "Ctrl+Shift+S"
 copy = "Ctrl+C"
+edit = "Ctrl+E"
 open_with = "Ctrl+O"
 cancel = "Esc"
 undo = "Ctrl+Z"

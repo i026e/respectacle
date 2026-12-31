@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
-use super::{Style, Tool};
+use super::{Rgb, Style, Tool};
 use crate::config;
 
 const MAX_WIDTH: u32 = 99;
@@ -45,6 +45,16 @@ impl Styles {
         self.styles.get(&tool).copied().unwrap_or_else(|| default_style(tool))
     }
 
+    pub fn set_color(&mut self, tool: Tool, fill: bool, color: Rgb) {
+        self.change(tool, |style| if fill { style.fill = Some(color) } else { style.color = color });
+    }
+
+    /// The colour that the dialog for other colours starts with.
+    pub fn color(&self, tool: Tool, fill: bool) -> Rgb {
+        let style = self.get(tool);
+        style.fill.filter(|_| fill).unwrap_or(style.color)
+    }
+
     pub fn change(&mut self, tool: Tool, change: impl FnOnce(&mut Style)) {
         let old = self.get(tool);
         let mut new = old;
@@ -67,7 +77,7 @@ fn min_width(tool: Tool) -> u32 {
 }
 
 fn default_style(tool: Tool) -> Style {
-    const RED: [u8; 3] = [255, 0, 0];
+    const RED: Rgb = [255, 0, 0];
     let (width, color, fill) = match tool {
         Tool::Freehand | Tool::Line | Tool::Arrow => (4, RED, None),
         Tool::Highlighter => (20, [255, 255, 0], None),

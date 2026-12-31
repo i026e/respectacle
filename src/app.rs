@@ -4,17 +4,18 @@ use std::rc::Rc;
 use std::thread;
 use std::time::Duration;
 
-use crate::annotation::{self, Document, Item, Modifiers, Rgb, Styles, Tool};
+use crate::annotation::{Canvas, Document, Modifiers, Rgb, Style, Styles};
 use crate::config::Config;
 use crate::geometry::{Point, Rect};
+use crate::handoff::{Handoff, Header};
 use crate::keymap::Keymap;
 use crate::magnifier::magnify;
 use crate::platform::{self, OverlayWindow, Pixels};
 use crate::selection::{Hit, Selection, Side};
 use crate::ui::Action;
-use crate::{actions, export, hotkeys, ui};
+use crate::{actions, export, hotkeys, ui, view};
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
-use slint::{Color, ComponentHandle, Image, ModelRc, PlatformError, SharedString};
+use slint::{ComponentHandle, Image, PlatformError};
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, WindowEvent};
 use winit::keyboard::ModifiersState;
@@ -42,16 +43,8 @@ struct Panel {
 struct Session {
     id: u64,
     monitors: Vec<Rect>,
-    shots: Vec<Pixels>,
-    /// The shots with all finished drawings: what is shown and what is exported.
-    annotated: Vec<Pixels>,
-    /// Where `annotated` differs from what the overlays show.
-    changed: Rect,
-    document: Document,
-    /// Draws instead of changing the selection.
-    tool: Option<Tool>,
-    drawing: Option<Item>,
-    modifiers: Modifiers,
+    /// The shots with their drawings. An active tool draws instead of changing the selection.
+    canvas: Canvas,
     selection: Selection,
     cursor: Point,
     /// Where the keyboard last changed the selection; `None` follows the mouse.
@@ -68,28 +61,6 @@ struct Session {
 }
 
 impl Session {
-    fn finish_drawing(&mut self) {
-        let Some(item) = self.drawing.take().filter(Item::is_visible) else { return };
-        let bounds = item.bounds();
-        for (monitor, image) in self.monitors.iter().zip(&mut self.annotated) {
-            if !monitor.intersection(&bounds).is_empty() {
-                annotation::draw(&item, image, *monitor);
-            }
-        }
-        self.document.add(item);
-        self.changed = self.changed.union(&bounds);
-    }
-
-    /// Draws everything again on the monitors that show the area.
-    fn redraw(&mut self, area: Rect) {
-        for (i, monitor) in self.monitors.iter().enumerate() {
-            if !monitor.intersection(&area).is_empty() {
-                self.annotated[i] = annotation::redraw(self.document.items(), &self.shots[i], *monitor);
-            }
-        }
-        self.changed = self.changed.union(&area);
-    }
-
     /// Keys released while an action or a dialog was running went unnoticed.
     fn resume(&mut self) {
         self.busy = false;
@@ -197,19 +168,15 @@ impl App {
         if matches!(mode, Mode::Monitor) {
             selection.follow_monitors(monitors.clone());
         }
+        // An editor may have changed the tool settings
+        *self.styles.borrow_mut() = Styles::load();
         let id = self.last_id.get() + 1;
         self.last_id.set(id);
         *self.session.borrow_mut() = Some(Session {
             id,
             undrawn: monitors.iter().map(|m| (*m, 0)).collect(),
             monitors: monitors.clone(),
-            annotated: shots.clone(),
-            shots,
-            changed: Rect::default(),
-            document: Document::default(),
-            tool: None,
-            drawing: None,
-            modifiers: Modifiers::default(),
+            canvas: Canvas::new(monitors.clone(), shots, Document::default()),
             selection,
             cursor,
             keyboard_side: None,
@@ -255,10 +222,7 @@ impl App {
         let overlay = ui::Overlay::new()?;
         overlay.set_monitor_width(monitor.w);
         overlay.set_monitor_height(monitor.h);
-        let keys = &self.config.hotkeys;
-        let shortcuts =
-            [&keys.save, &keys.save_as, &keys.copy, &keys.open_with, &keys.cancel, &keys.undo, &keys.redo];
-        overlay.set_shortcuts(ModelRc::from(shortcuts.map(SharedString::from)));
+        overlay.set_shortcuts(view::shortcuts(&self.config.hotkeys));
 
         let weak = overlay.as_weak();
         overlay.on_pointer(move |kind, right_button, x, y| {
@@ -272,19 +236,12 @@ impl App {
                 a.update(|s| {
                     s.cursor = p;
                     s.keyboard_side = None;
-                    if let Some(tool) = s.tool {
+                    if let Some(tool) = s.canvas.tool {
                         match kind {
-                            0 => {
-                                if let Some(item) = &mut s.drawing {
-                                    item.continue_to(p, s.modifiers);
-                                }
-                            }
+                            0 => s.canvas.continue_to(p),
                             _ if right_button => {}
-                            1 => {
-                                s.finish_drawing();
-                                s.drawing = Some(Item::new(tool, a.styles.borrow().get(tool), p, scale));
-                            }
-                            _ => s.finish_drawing(),
+                            1 => s.canvas.press(tool, a.styles.borrow().get(tool), p, scale),
+                            _ => s.canvas.finish(),
                         }
                         return;
                     }
@@ -330,9 +287,7 @@ impl App {
         overlay.on_tool_clicked(|index| {
             with_app(|a| {
                 a.update(|s| {
-                    let clicked = Tool::ALL.get(index as usize).copied();
-                    // A second click goes back to changing the selection
-                    s.tool = if s.tool == clicked { None } else { clicked };
+                    s.canvas.toggle_tool(index);
                     s.selection.stop_following();
                 })
             })
@@ -411,7 +366,7 @@ impl App {
         if let Some(s) = self.session.borrow().as_ref() {
             for panel in self.panels.borrow().iter() {
                 if let Some(i) = s.monitors.iter().position(|m| *m == panel.monitor) {
-                    panel.ui.set_shot(Image::from_rgba8(s.annotated[i].clone()));
+                    panel.ui.set_shot(Image::from_rgba8(s.canvas.annotated()[i].clone()));
                 }
             }
         }
@@ -477,13 +432,10 @@ impl App {
     /// is selected, the action gets all monitors.
     fn act(&self, action: Action) {
         if matches!(action, Action::Undo | Action::Redo) {
-            return self.update(|s| {
-                s.finish_drawing();
-                let changed = if action == Action::Undo { s.document.undo() } else { s.document.redo() };
-                if let Some(area) = changed {
-                    s.redraw(area);
-                }
-            });
+            return self.update(|s| if action == Action::Undo { s.canvas.undo() } else { s.canvas.redo() });
+        }
+        if action == Action::Edit {
+            return self.edit();
         }
         let config = self.config.clone();
         let (id, monitors, shots, area) = {
@@ -499,9 +451,9 @@ impl App {
             if !s.undrawn.is_empty() {
                 return;
             }
-            s.finish_drawing();
+            s.canvas.finish();
             s.busy = true;
-            (s.id, s.monitors.clone(), s.annotated.clone(), s.selection.area())
+            (s.id, s.monitors.clone(), s.canvas.annotated().to_vec(), s.selection.area())
         };
         // Cloaked rather than hidden: dialogs can only come to the front while this
         // process is active, and the overlay returns if the action does not complete
@@ -517,9 +469,45 @@ impl App {
             }
         }
         thread::spawn(move || {
-            let run = || actions::perform(action, &export::crop(&monitors, &shots, area), &config);
+            let run = || {
+                let name = export::file_name(&config.file_name, chrono::Local::now());
+                actions::perform(action, &export::crop(&monitors, &shots, area), &name, &config, None)
+            };
             let result = catch_unwind(AssertUnwindSafe(run)).unwrap_or_else(|_| Err("Something went wrong.".into()));
-            let _ = slint::invoke_from_event_loop(move || with_app(|a| a.finish(id, action, result)));
+            let done = result.map(|message| message.is_some());
+            let _ = slint::invoke_from_event_loop(move || with_app(|a| a.finish(id, action, done)));
+        });
+    }
+
+    /// Continues in the editor. The overlay stays visible until the editor's window is there.
+    fn edit(&self) {
+        let panels = self.panels.borrow();
+        let mut session = self.session.borrow_mut();
+        let Some(s) = session.as_mut().filter(|s| !s.busy && s.undrawn.is_empty()) else { return };
+        let id = s.id;
+        let area = s.selection.area();
+        let Some(panel) = panels.iter().max_by_key(|p| p.monitor.intersection(&area).area()) else { return };
+        s.canvas.finish();
+        s.busy = true;
+        let mut document = s.canvas.document().clone();
+        document.keep_only(area);
+        let scale = panel.ui.window().scale_factor();
+        let header = Header { area, monitor: panel.monitor, scale, document };
+        let (monitors, shots) = (s.monitors.clone(), s.canvas.originals().to_vec());
+        drop(session);
+        drop(panels);
+        self.refresh();
+        self.save_styles();
+        platform::allow_foreground();
+        thread::spawn(move || {
+            let run = || {
+                let image = export::crop(&monitors, &shots, area);
+                let picture = Pixels::clone_from_slice(image.as_raw(), image.width(), image.height());
+                Handoff { header, picture }.open()
+            };
+            let result = catch_unwind(AssertUnwindSafe(run)).unwrap_or_else(|_| Err("Something went wrong.".into()));
+            let done = result.map(|()| true);
+            let _ = slint::invoke_from_event_loop(move || with_app(|a| a.finish(id, Action::Edit, done)));
         });
     }
 
@@ -556,9 +544,13 @@ impl App {
             panel.ui.window().with_winit_window(|w| w.set_visible(false));
             panel.ui.set_shot(Image::default());
             panel.ui.set_magnified(Image::default());
-            panel.ui.set_layer(Image::default());
+            panel.ui.set_layer(ui::Layer::default());
         }
         drop(panels);
+        self.save_styles();
+    }
+
+    fn save_styles(&self) {
         let saved = self.styles.borrow_mut().save();
         if let Err(e) = saved {
             self.notify(&e);
@@ -567,29 +559,24 @@ impl App {
 
     fn set_modifiers(&self, modifiers: Modifiers) {
         if let Some(s) = self.session.borrow_mut().as_mut() {
-            s.modifiers = modifiers;
-            if let Some(item) = &mut s.drawing {
-                item.change_modifiers(s.cursor, modifiers);
-            }
+            s.canvas.set_modifiers(modifiers, s.cursor);
         }
         self.refresh();
     }
 
     /// Changes the options of the active tool.
-    fn change_style(&self, change: impl FnOnce(&mut annotation::Style)) {
+    fn change_style(&self, change: impl FnOnce(&mut Style)) {
         self.update(|s| {
-            if let Some(tool) = s.tool {
+            if let Some(tool) = s.canvas.tool {
                 self.styles.borrow_mut().change(tool, change);
             }
         });
     }
 
     fn set_color(&self, fill: bool, color: Rgb) {
-        self.change_style(|style| {
-            if fill {
-                style.fill = Some(color);
-            } else {
-                style.color = color;
+        self.update(|s| {
+            if let Some(tool) = s.canvas.tool {
+                self.styles.borrow_mut().set_color(tool, fill, color);
             }
         });
     }
@@ -600,11 +587,10 @@ impl App {
         let Some(owner) = panels.iter().find(|p| p.monitor == monitor).map(|p| p.native.id()) else { return };
         let mut session = self.session.borrow_mut();
         let Some(s) = session.as_mut().filter(|s| !s.busy) else { return };
-        let Some(tool) = s.tool else { return };
+        let Some(tool) = s.canvas.tool else { return };
         s.busy = true;
         let id = s.id;
-        let style = self.styles.borrow().get(tool);
-        let initial = style.fill.filter(|_| fill).unwrap_or(style.color);
+        let initial = self.styles.borrow().color(tool, fill);
         thread::spawn(move || {
             let color = platform::choose_color(owner, initial);
             let _ = slint::invoke_from_event_loop(move || with_app(|a| a.color_chosen(id, fill, color)));
@@ -633,8 +619,8 @@ impl App {
     fn refresh(&self) {
         let mut session = self.session.borrow_mut();
         let Some(s) = session.as_mut() else { return };
-        let changed = std::mem::take(&mut s.changed);
-        let style = s.tool.map(|t| self.styles.borrow().get(t));
+        let changed = s.canvas.take_changed();
+        let tools = view::tools(&s.canvas, &self.styles.borrow());
         let panels = self.panels.borrow();
         let rect = s.selection.rect();
         let main_monitor = s.monitors.iter().max_by_key(|m| m.intersection(&rect).area()).copied();
@@ -668,37 +654,25 @@ impl App {
             if let Some(i) = index
                 && !m.intersection(&changed).is_empty()
             {
-                o.set_shot(Image::from_rgba8(s.annotated[i].clone()));
+                o.set_shot(Image::from_rgba8(s.canvas.annotated()[i].clone()));
             }
-            let item = s.drawing.as_ref().filter(|d| d.is_visible());
-            let layer = item.zip(index).and_then(|(item, i)| annotation::layer(item, &s.annotated[i], m));
-            let (image, part) = layer.map_or_else(Default::default, |(p, r)| (Image::from_rgba8(p), r));
-            o.set_layer(image);
-            o.set_layer_x(part.x - m.x);
-            o.set_layer_y(part.y - m.y);
-            o.set_layer_width(part.w);
-            o.set_layer_height(part.h);
-            o.set_drawing(s.drawing.is_some());
-            o.set_can_undo(s.document.can_undo());
-            o.set_can_redo(s.document.can_redo());
-            o.set_tool(s.tool.map_or(-1, |t| t as i32));
-            if let Some((tool, style)) = s.tool.zip(style) {
-                o.set_line_width(style.width as i32);
-                o.set_line_color(color(style.color));
-                o.set_can_fill(tool.has_fill());
-                o.set_has_fill(style.fill.is_some());
-                o.set_fill_color(color(style.fill.unwrap_or_default()));
-            }
+            let layer = index.and_then(|i| {
+                let part = s.canvas.layer_area(i)?;
+                Some(view::layer(s.canvas.layer(i, part)?, Rect::new(part.x - m.x, part.y - m.y, part.w, part.h)))
+            });
+            o.set_layer(layer.unwrap_or_default());
+            o.set_drawing(s.canvas.is_drawing());
+            o.set_tools(tools.clone());
 
-            if s.tool.is_some() {
+            if s.canvas.tool.is_some() {
                 o.set_cursor_shape(0);
             } else if !s.selection.is_dragging() {
                 o.set_cursor_shape(cursor_shape(s.selection.hit(s.cursor, scale)));
             }
 
-            let magnify_here = s.shift && s.tool.is_none() && m.contains(focus);
+            let magnify_here = s.shift && s.canvas.tool.is_none() && m.contains(focus);
             if magnify_here && let Some(i) = index {
-                o.set_magnified(Image::from_rgba8(magnify(&s.annotated[i], m, focus)));
+                o.set_magnified(Image::from_rgba8(magnify(&s.canvas.annotated()[i], m, focus)));
                 o.set_magnifier_x(focus.x - m.x);
                 o.set_magnifier_y(focus.y - m.y);
             }
@@ -714,10 +688,6 @@ fn schedule_drawn_check(id: u64) {
 /// Posted because an action hides the window that is still handling the input.
 fn post_action(action: Action) {
     let _ = slint::invoke_from_event_loop(move || with_app(|a| a.act(action)));
-}
-
-fn color([r, g, b]: Rgb) -> Color {
-    Color::from_rgb_u8(r, g, b)
 }
 
 fn size_of(monitor: Rect) -> PhysicalSize<u32> {

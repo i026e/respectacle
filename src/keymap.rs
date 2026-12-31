@@ -13,6 +13,7 @@ impl Keymap {
             (&keys.save, Action::Save),
             (&keys.save_as, Action::SaveAs),
             (&keys.copy, Action::Copy),
+            (&keys.edit, Action::Edit),
             (&keys.open_with, Action::OpenWith),
             (&keys.cancel, Action::Cancel),
             (&keys.undo, Action::Undo),

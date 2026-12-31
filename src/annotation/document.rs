@@ -1,8 +1,9 @@
 use super::Item;
 use crate::geometry::Rect;
+use serde::{Deserialize, Serialize};
 
 /// All drawings on a screenshot, oldest first, with those that can be redone.
-#[derive(Default)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Document {
     items: Vec<Item>,
     undone: Vec<Item>,
@@ -19,6 +20,13 @@ impl Document {
 
     pub fn can_redo(&self) -> bool {
         !self.undone.is_empty()
+    }
+
+    /// Forgets drawings that are completely outside of `area`.
+    pub fn keep_only(&mut self, area: Rect) {
+        for items in [&mut self.items, &mut self.undone] {
+            items.retain(|item| !item.bounds().intersection(&area).is_empty());
+        }
     }
 
     pub fn add(&mut self, item: Item) {

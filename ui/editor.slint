@@ -1,0 +1,279 @@
+import { Button, Palette, ScrollView } from "std-widgets.slint";
+import { Action, ActionButton, Shortcuts } from "toolbar.slint";
+import { IconButton, Layer, TextButton, ToolList, ToolOptions, ToolState } from "tools.slint";
+
+// Shows whole pixels as squares. The software renderer places the pixels of an enlarged image
+// less and less exactly towards its end, so this uses small tiles, but only the visible ones.
+component Enlarged inherits Rectangle {
+    in property <image> picture;
+    // In pixels of the picture
+    in property <int> columns;
+    in property <int> rows;
+    in property <float> zoom;
+    // The visible part
+    in property <length> visible-x;
+    in property <length> visible-y;
+    in property <length> visible-width;
+    in property <length> visible-height;
+
+    property <int> tile: root.zoom == 1 ? 1024 : root.zoom < 3 ? 64 : root.zoom < 6 ? 32 : 8;
+    property <length> side: root.tile * root.zoom * 1phx;
+    property <int> first-column: max(0, floor(root.visible-x / root.side));
+    property <int> first-row: max(0, floor(root.visible-y / root.side));
+    property <int> end-column: min(ceil(root.columns / root.tile), ceil((root.visible-x + root.visible-width) / root.side));
+    property <int> end-row: min(ceil(root.rows / root.tile), ceil((root.visible-y + root.visible-height) / root.side));
+
+    for r in max(0, root.end-row - root.first-row): Rectangle {
+        property <int> top: (root.first-row + r) * root.tile;
+        x: 0;
+        y: self.top * root.zoom * 1phx;
+        width: root.width;
+        height: min(root.tile, root.rows - self.top) * root.zoom * 1phx;
+        for c in max(0, root.end-column - root.first-column): Image {
+            property <int> left: (root.first-column + c) * root.tile;
+            x: self.left * root.zoom * 1phx;
+            y: 0;
+            width: self.source-clip-width * root.zoom * 1phx;
+            height: parent.height;
+            source: root.picture;
+            source-clip-x: self.left;
+            source-clip-y: parent.top;
+            source-clip-width: min(root.tile, root.columns - self.left);
+            source-clip-height: min(root.tile, root.rows - parent.top);
+            image-fit: fill;
+            image-rendering: pixelated;
+        }
+    }
+}
+
+export component Editor inherits Window {
+    // File name without extension
+    in property <string> name;
+    in property <bool> unsaved;
+    in property <Shortcuts> shortcuts;
+    in property <ToolState> tools: { tool: -1 };
+
+    // Reduced already if the zoom is below 100%. Sizes are in pixels of these pictures
+    in property <image> picture;
+    in property <int> picture-width;
+    in property <int> picture-height;
+    in property <Layer> layer;
+
+    in property <float> zoom: 1;
+    in property <string> status;
+    in property <bool> failed;
+    in property <bool> asking;
+
+    in-out property <length> scroll-x <=> view.content-x;
+    in-out property <length> scroll-y <=> view.content-y;
+    out property <length> view-width: view.visible-width;
+    out property <length> view-height: view.visible-height;
+    out property <length> view-x: view.x;
+    out property <length> view-y: view.y;
+    // What the window needs around the picture
+    out property <length> frame-width: side.width;
+    out property <length> frame-height: top.height + bottom.height;
+
+    // kind: 0 move, 1 press, 2 release; the position is relative to the picture
+    callback pointer(kind: int, x: length, y: length);
+    callback zoom-step(zoom-in: bool);
+    callback zoom-original();
+    callback zoom-fit();
+    callback action(action: Action);
+    callback tool-clicked(tool: int);
+    callback width-changed(step: int);
+    callback color-picked(fill: bool, color: color);
+    callback fill-cleared();
+    callback more-colors(fill: bool);
+    // 0 save, 1 discard, 2 cancel
+    callback answered(answer: int);
+
+    property <float> enlargement: max(1, root.zoom);
+
+    title: root.name + (root.unsaved ? "*" : "") + " – Screenshooter";
+    icon: @image-url("icon.svg");
+    background: #1b1e20;
+    min-width: 760px;
+    min-height: 400px;
+
+    init => { Palette.color-scheme = ColorScheme.dark; }
+
+    top := Rectangle {
+        x: 0;
+        y: 0;
+        height: 52px;
+        background: #232629;
+        HorizontalLayout {
+            padding: 4px;
+            spacing: 2px;
+            VerticalLayout {
+                alignment: center;
+                IconButton { icon: @image-url("icons/undo.svg"); hint: "Undo (" + root.shortcuts.undo + ")"; enabled: root.tools.can-undo; clicked => { root.action(Action.undo); } }
+            }
+            VerticalLayout {
+                alignment: center;
+                IconButton { icon: @image-url("icons/redo.svg"); hint: "Redo (" + root.shortcuts.redo + ")"; enabled: root.tools.can-redo; clicked => { root.action(Action.redo); } }
+            }
+            Rectangle { width: 8px; }
+            ActionButton { icon: @image-url("icons/save.svg"); label: "Save"; shortcut: root.shortcuts.save; clicked => { root.action(Action.save); } }
+            ActionButton { icon: @image-url("icons/save-as.svg"); label: "Save as"; shortcut: root.shortcuts.save-as; clicked => { root.action(Action.save-as); } }
+            ActionButton { icon: @image-url("icons/copy.svg"); label: "Copy"; shortcut: root.shortcuts.copy; clicked => { root.action(Action.copy); } }
+            ActionButton { icon: @image-url("icons/open-with.svg"); label: "Open with"; shortcut: root.shortcuts.open-with; clicked => { root.action(Action.open-with); } }
+            Text {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                preferred-width: 0px;
+                text: root.status;
+                color: root.failed ? #ff8080 : #ffffffc0;
+                font-size: 12px;
+                wrap: word-wrap;
+                overflow: elide;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+            }
+            Rectangle { width: 6px; }
+        }
+    }
+
+    side := Rectangle {
+        x: 0;
+        y: top.height;
+        width: 44px;
+        height: root.height - top.height - bottom.height;
+        background: #232629;
+        VerticalLayout {
+            padding: 4px;
+            spacing: 2px;
+            alignment: start;
+            for item[i] in ToolList.tools: IconButton {
+                icon: item.icon;
+                hint: item.name;
+                checked: root.tools.tool == i;
+                clicked => { root.tool-clicked(i); }
+            }
+        }
+    }
+
+    view := ScrollView {
+        x: side.width;
+        y: top.height;
+        width: root.width - side.width;
+        height: root.height - top.height - bottom.height;
+        content-width: max(self.visible-width, root.picture-width * root.enlargement * 1phx);
+        content-height: max(self.visible-height, root.picture-height * root.enlargement * 1phx);
+        // Without a tool, the mouse moves the picture
+        mouse-drag-pan-enabled: root.tools.tool < 0;
+
+        content := Rectangle {
+            width: view.content-width;
+            height: view.content-height;
+
+            sheet := Rectangle {
+                x: round((parent.width - self.width) / 2 / 1phx) * 1phx;
+                y: round((parent.height - self.height) / 2 / 1phx) * 1phx;
+                width: root.picture-width * root.enlargement * 1phx;
+                height: root.picture-height * root.enlargement * 1phx;
+                Enlarged {
+                    width: 100%;
+                    height: 100%;
+                    picture: root.picture;
+                    columns: root.picture-width;
+                    rows: root.picture-height;
+                    zoom: root.enlargement;
+                    visible-x: -view.content-x - sheet.x;
+                    visible-y: -view.content-y - sheet.y;
+                    visible-width: view.visible-width;
+                    visible-height: view.visible-height;
+                }
+                if root.layer.width > 0: Enlarged {
+                    x: root.layer.x * root.enlargement * 1phx;
+                    y: root.layer.y * root.enlargement * 1phx;
+                    width: root.layer.width * root.enlargement * 1phx;
+                    height: root.layer.height * root.enlargement * 1phx;
+                    picture: root.layer.picture;
+                    columns: root.layer.width;
+                    rows: root.layer.height;
+                    zoom: root.enlargement;
+                    visible-x: -view.content-x - sheet.x - self.x;
+                    visible-y: -view.content-y - sheet.y - self.y;
+                    visible-width: view.visible-width;
+                    visible-height: view.visible-height;
+                }
+                if root.tools.tool >= 0: TouchArea {
+                    mouse-cursor: MouseCursor.crosshair;
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.move) {
+                            root.pointer(0, self.mouse-x, self.mouse-y);
+                        } else if (e.button == PointerEventButton.left) {
+                            root.pointer(e.kind == PointerEventKind.down ? 1 : 2, self.mouse-x, self.mouse-y);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    bottom := Rectangle {
+        x: 0;
+        y: root.height - self.height;
+        // Room for the options of every tool, so that the picture never jumps
+        height: 62px;
+        background: #232629;
+        HorizontalLayout {
+            padding: 6px;
+            spacing: 4px;
+            VerticalLayout {
+                alignment: center;
+                if root.tools.tool >= 0: ToolOptions {
+                    state: root.tools;
+                    width-changed(step) => { root.width-changed(step); }
+                    color-picked(fill, color) => { root.color-picked(fill, color); }
+                    fill-cleared => { root.fill-cleared(); }
+                    more-colors(fill) => { root.more-colors(fill); }
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            VerticalLayout {
+                alignment: center;
+                HorizontalLayout {
+                    spacing: 4px;
+                    TextButton { text: "Fit"; clicked => { root.zoom-fit(); } }
+                    TextButton { text: "−"; clicked => { root.zoom-step(false); } }
+                    TextButton {
+                        width: 52px;
+                        text: round(root.zoom * 100) + "%";
+                        clicked => { root.zoom-original(); }
+                    }
+                    TextButton { text: "+"; clicked => { root.zoom-step(true); } }
+                }
+            }
+        }
+    }
+
+    if root.asking: Rectangle {
+        background: #000000a0;
+        TouchArea {
+            scroll-event(e) => { accept }
+        }
+        Rectangle {
+            width: question.preferred-width;
+            height: question.preferred-height;
+            background: #232629;
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: #ffffff30;
+            question := VerticalLayout {
+                padding: 20px;
+                spacing: 20px;
+                Text { text: "Save this screenshot before closing?"; color: white; font-size: 15px; }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    Button { text: "Save"; primary: true; init => { self.focus(); } clicked => { root.answered(0); } }
+                    Button { text: "Discard"; clicked => { root.answered(1); } }
+                    Button { text: "Cancel"; clicked => { root.answered(2); } }
+                }
+            }
+        }
+    }
+}

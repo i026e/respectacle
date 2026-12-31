@@ -1,7 +1,9 @@
 import { Button } from "std-widgets.slint";
 
 export { Overlay, HandleLines } from "overlay.slint";
-export { Action } from "toolbar.slint";
+export { Editor } from "editor.slint";
+export { Action, Shortcuts } from "toolbar.slint";
+export { Layer, ToolState } from "tools.slint";
 
 export component Tray inherits SystemTrayIcon {
     icon: @image-url("icon.svg");

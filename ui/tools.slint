@@ -1,6 +1,39 @@
-import { Action } from "toolbar.slint";
+import { Action, Shortcuts } from "toolbar.slint";
 
-component IconButton inherits Rectangle {
+export struct ToolState {
+    // Position in ToolList; -1 is no tool
+    tool: int,
+    line-width: int,
+    line-color: color,
+    can-fill: bool,
+    has-fill: bool,
+    fill-color: color,
+    can-undo: bool,
+    can-redo: bool,
+}
+
+// The drawing in progress, on its part of the picture; in physical pixels
+export struct Layer {
+    picture: image,
+    x: int,
+    y: int,
+    width: int,
+    height: int,
+}
+
+export global ToolList {
+    // Same order as `Tool` in item.rs
+    out property <[{icon: image, name: string}]> tools: [
+        { icon: @image-url("icons/freehand.svg"), name: "Freehand" },
+        { icon: @image-url("icons/highlighter.svg"), name: "Highlighter" },
+        { icon: @image-url("icons/line.svg"), name: "Line" },
+        { icon: @image-url("icons/arrow.svg"), name: "Arrow" },
+        { icon: @image-url("icons/rectangle.svg"), name: "Rectangle" },
+        { icon: @image-url("icons/ellipse.svg"), name: "Ellipse" },
+    ];
+}
+
+export component IconButton inherits Rectangle {
     in property <image> icon;
     in property <string> hint;
     in property <bool> checked;
@@ -23,7 +56,7 @@ component IconButton inherits Rectangle {
     Tooltip { text: @markdown("\{root.hint}"); }
 }
 
-component TextButton inherits Rectangle {
+export component TextButton inherits Rectangle {
     in property <string> text;
     in property <bool> checked;
     callback clicked();
@@ -86,6 +119,51 @@ component Palette inherits HorizontalLayout {
     TextButton { text: "More…"; clicked => { root.more(); } }
 }
 
+// The options of the active tool
+export component ToolOptions inherits VerticalLayout {
+    in property <ToolState> state;
+    callback width-changed(step: int);
+    callback color-picked(fill: bool, color: color);
+    callback fill-cleared();
+    callback more-colors(fill: bool);
+    spacing: 6px;
+    HorizontalLayout {
+        spacing: 2px;
+        TextButton { text: "−"; clicked => { root.width-changed(-1); } }
+        Rectangle {
+            width: 42px;
+            Text { text: root.state.line-width + " px"; color: white; font-size: 12px; }
+            TouchArea {
+                scroll-event(e) => {
+                    root.width-changed(e.delta-y > 0 ? 1 : -1);
+                    accept
+                }
+            }
+            Tooltip { text: @markdown("Line width (use the wheel)"); }
+        }
+        TextButton { text: "+"; clicked => { root.width-changed(1); } }
+        Rectangle { width: 8px; }
+        Palette {
+            label: "Line";
+            current: root.state.line-color;
+            picked(color) => { root.color-picked(false, color); }
+            more => { root.more-colors(false); }
+        }
+    }
+    if root.state.can-fill: HorizontalLayout {
+        alignment: end;
+        Palette {
+            label: "Fill";
+            current: root.state.fill-color;
+            optional: true;
+            empty: !root.state.has-fill;
+            picked(color) => { root.color-picked(true, color); }
+            cleared => { root.fill-cleared(); }
+            more => { root.more-colors(true); }
+        }
+    }
+}
+
 component Bar inherits Rectangle {
     background: #232629f2;
     border-radius: 6px;
@@ -97,17 +175,8 @@ component Bar inherits Rectangle {
 
 // The bar with the drawing tools, and the bar with the options of the active one
 export component Tools inherits Rectangle {
-    // Same order as the buttons; -1 is no tool
-    in property <int> tool;
-    in property <int> line-width;
-    in property <color> line-color;
-    in property <bool> can-fill;
-    in property <bool> has-fill;
-    in property <color> fill-color;
-    in property <bool> can-undo;
-    in property <bool> can-redo;
-    in property <string> undo-shortcut;
-    in property <string> redo-shortcut;
+    in property <ToolState> state;
+    in property <Shortcuts> shortcuts;
     // The options are on the far side of the selection
     in property <bool> options-above;
 
@@ -131,66 +200,28 @@ export component Tools inherits Rectangle {
         row := HorizontalLayout {
             padding: 4px;
             spacing: 2px;
-            IconButton { icon: @image-url("icons/undo.svg"); hint: "Undo (" + root.undo-shortcut + ")"; enabled: root.can-undo; clicked => { root.action(Action.undo); } }
-            IconButton { icon: @image-url("icons/redo.svg"); hint: "Redo (" + root.redo-shortcut + ")"; enabled: root.can-redo; clicked => { root.action(Action.redo); } }
-            for item[i] in [
-                { icon: @image-url("icons/freehand.svg"), name: "Freehand" },
-                { icon: @image-url("icons/highlighter.svg"), name: "Highlighter" },
-                { icon: @image-url("icons/line.svg"), name: "Line" },
-                { icon: @image-url("icons/arrow.svg"), name: "Arrow" },
-                { icon: @image-url("icons/rectangle.svg"), name: "Rectangle" },
-                { icon: @image-url("icons/ellipse.svg"), name: "Ellipse" },
-            ]: IconButton {
+            IconButton { icon: @image-url("icons/undo.svg"); hint: "Undo (" + root.shortcuts.undo + ")"; enabled: root.state.can-undo; clicked => { root.action(Action.undo); } }
+            IconButton { icon: @image-url("icons/redo.svg"); hint: "Redo (" + root.shortcuts.redo + ")"; enabled: root.state.can-redo; clicked => { root.action(Action.redo); } }
+            for item[i] in ToolList.tools: IconButton {
                 icon: item.icon;
                 hint: item.name;
-                checked: root.tool == i;
+                checked: root.state.tool == i;
                 clicked => { root.tool-clicked(i); }
             }
         }
     }
 
-    if root.tool >= 0: Bar {
+    if root.state.tool >= 0: Bar {
         width: options.preferred-width;
         height: options.preferred-height;
         y: root.options-above ? root.height - root.tools-height - root.gap - self.height : root.tools-height + root.gap;
-        options := VerticalLayout {
+        options := ToolOptions {
             padding: 6px;
-            spacing: 6px;
-            HorizontalLayout {
-                spacing: 2px;
-                TextButton { text: "−"; clicked => { root.width-changed(-1); } }
-                Rectangle {
-                    width: 42px;
-                    Text { text: root.line-width + " px"; color: white; font-size: 12px; }
-                    TouchArea {
-                        scroll-event(e) => {
-                            root.width-changed(e.delta-y > 0 ? 1 : -1);
-                            accept
-                        }
-                    }
-                    Tooltip { text: @markdown("Line width (use the wheel)"); }
-                }
-                TextButton { text: "+"; clicked => { root.width-changed(1); } }
-                Rectangle { width: 8px; }
-                Palette {
-                    label: "Line";
-                    current: root.line-color;
-                    picked(color) => { root.color-picked(false, color); }
-                    more => { root.more-colors(false); }
-                }
-            }
-            if root.can-fill: HorizontalLayout {
-                alignment: end;
-                Palette {
-                    label: "Fill";
-                    current: root.fill-color;
-                    optional: true;
-                    empty: !root.has-fill;
-                    picked(color) => { root.color-picked(true, color); }
-                    cleared => { root.fill-cleared(); }
-                    more => { root.more-colors(true); }
-                }
-            }
+            state: root.state;
+            width-changed(step) => { root.width-changed(step); }
+            color-picked(fill, color) => { root.color-picked(fill, color); }
+            fill-cleared => { root.fill-cleared(); }
+            more-colors(fill) => { root.more-colors(fill); }
         }
     }
 }
