@@ -95,21 +95,22 @@ that another program already owns.
 
 ## 4. Architecture
 
-One crate until phase 3. Platform code is isolated in one module per system, chosen at compile time.
+One crate. Platform code is isolated in one module per system, chosen at compile time.
 
-Phase 4 splits it into a workspace, so that the editor only uses memory while it is open:
+It builds two small programs and one library, which must stay in the same folder and come from
+the same build. The editor is a separate program so that it only uses memory while it is open:
 
 - `screenshooter.exe`: tray, hotkeys, capture and overlay, including its drawing tools.
 - `screenshooter-editor.exe`: the editor window, started by `Ctrl+E`.
-- a Rust `dylib` with the shared code and dependencies.
+- `screenshooter_core.dll`: all the code. Each program calls one C function in it, because a Rust
+  `dylib` would also need Rust's runtime and libgcc as separate DLLs.
 
-A test build on Linux gave two programs of 58 KB and a library of 23 MB (stripped; one program
-alone is 23 MB). It has not been run on Windows. The library also needs Rust's `std-*.dll` and
-`libgcc_s_seh-1.dll` next to it, and all files must come from the same build.
+On Linux the library is linked into both programs for now; phase 7 decides about a `.so`.
 
 ```text
 src/
-  main.rs            startup, single instance, tray
+  lib.rs             entry points of both programs
+  bin/               the two programs; they only call the library
   app.rs             state: idle -> overlay -> editor
   actions.rs         save / save as / copy / open with / cancel (shared)
   keymap.rs          hotkey parsing, matching, conflicts
@@ -237,8 +238,7 @@ Document, renderer, undo/redo. Freehand, highlighter, line, arrow, rectangle and
 
 ### Phase 4: full editor
 
-Split into two programs and a shared library first, and check on Windows that they start.
-Then: editor window, `Ctrl+E` handover, select, crop, text, number, blur, pixelate, shadows, zoom.
+Two programs and a shared library first, checked on Windows. Then: editor window, `Ctrl+E` handover, select, crop, text, number, blur, pixelate, shadows, zoom.
 
 **Done when** every tool in section 2 works and the shared keys behave as in the overlay.
 

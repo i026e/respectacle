@@ -5,6 +5,11 @@ edition = "2024"
 license = "GPL-3.0-only"
 build = "build.rs"
 
+# Windows: a DLL shared by both programs. Elsewhere it is linked into each of them.
+[lib]
+name = "screenshooter_core"
+crate-type = ["cdylib", "rlib"]
+
 [dependencies]
 arboard = "3.7"
 chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
