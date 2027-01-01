@@ -2,6 +2,8 @@ name: Release
 
 on:
   push:
+    # Tags cannot use each other's caches, only those of main
+    branches: [main]
     tags: ["v*"]
 
 permissions:
@@ -18,14 +20,19 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Check that the tag is the version in Cargo.toml
+        if: github.ref_type == 'tag'
         run: grep -qxF "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
       - name: Install tools
         run: |
           apt-get update
-          apt-get install -y build-essential ca-certificates curl gcc-mingw-w64-x86-64 libfontconfig-dev libxkbcommon-dev pkg-config zip
+          apt-get install -y build-essential ca-certificates curl gcc-mingw-w64-x86-64 libfontconfig-dev libxkbcommon-dev pkg-config zip zstd
           curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "$RUST_VERSION" --target x86_64-pc-windows-gnu
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          "$HOME/.cargo/bin/cargo" install --locked --features cli cargo-about@0.9.3
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install cargo-about
+        run: cargo install --locked --features cli cargo-about@0.9.3
       - name: Test
         run: cargo test --locked
       - name: Build
@@ -38,6 +45,7 @@ jobs:
 
   start:
     needs: build
+    if: github.ref_type == 'tag'
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
