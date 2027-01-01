@@ -1,11 +1,11 @@
 //! Turns state into the values that the overlay and the editor both show.
 
-use crate::annotation::{Canvas, Rgb, Styles};
+use crate::annotation::{Canvas, Hover, Rgb, Styles, Tool, font_families};
 use crate::config::Hotkeys;
-use crate::geometry::Rect;
+use crate::geometry::{Point, Rect};
 use crate::platform::Pixels;
 use crate::ui;
-use slint::{Color, Image};
+use slint::{Color, Image, Model, ModelRc, SharedString, VecModel};
 
 pub fn shortcuts(keys: &Hotkeys) -> ui::Shortcuts {
     ui::Shortcuts {
@@ -23,8 +23,8 @@ pub fn shortcuts(keys: &Hotkeys) -> ui::Shortcuts {
 pub fn tools(canvas: &Canvas, styles: &Styles) -> ui::ToolState {
     let state = ui::ToolState {
         tool: canvas.tool.map_or(-1, |t| t as i32),
-        can_undo: canvas.document().can_undo(),
-        can_redo: canvas.document().can_redo(),
+        can_undo: canvas.can_undo(),
+        can_redo: canvas.can_redo(),
         ..Default::default()
     };
     let Some(tool) = canvas.tool else { return state };
@@ -35,7 +35,33 @@ pub fn tools(canvas: &Canvas, styles: &Styles) -> ui::ToolState {
         can_fill: tool.has_fill(),
         has_fill: style.fill.is_some(),
         fill_color: color(style.fill.unwrap_or_default()),
+        is_text: tool == Tool::Text,
+        font: (&styles.font().family).into(),
+        bold: styles.font().bold,
+        italic: styles.font().italic,
         ..state
+    }
+}
+
+/// Fills the list of fonts when the text tool is used for the first time.
+pub fn load_fonts(canvas: &Canvas, fonts: &ui::Fonts) {
+    if canvas.tool != Some(Tool::Text) || fonts.get_names().row_count() > 0 {
+        return;
+    }
+    let names: Vec<SharedString> = font_families().into_iter().map(Into::into).collect();
+    fonts.on_position({
+        let names = names.clone();
+        move |name| names.iter().position(|n| *n == name).unwrap_or(0) as i32
+    });
+    fonts.set_names(ModelRc::new(VecModel::from(names)));
+}
+
+/// Numbers used by `cursor-shape` in overlay.slint and editor.slint, while a tool is active.
+pub fn cursor_shape(canvas: &Canvas, p: Point) -> i32 {
+    match canvas.hover(p) {
+        Hover::Nothing => 0,
+        Hover::Typing => 6,
+        Hover::Text => 7,
     }
 }
 

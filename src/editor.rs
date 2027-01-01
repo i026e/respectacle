@@ -5,14 +5,14 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 use std::thread;
 
-use crate::annotation::{Canvas, Item, Modifiers, Rgb, Styles, Tool};
+use crate::annotation::{Canvas, Font, Item, Modifiers, Rgb, Styles, TextKey, Tool};
 use crate::config::Config;
 use crate::geometry::{Point, Rect};
 use crate::handoff::Handoff;
 use crate::keymap::Keymap;
 use crate::platform::{self, WindowId};
 use crate::ui::Action;
-use crate::{actions, export, ui, view, zoom};
+use crate::{actions, export, keymap, ui, view, zoom};
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
 use slint::{CloseRequestResponse, ComponentHandle, Image, PhysicalPosition, PhysicalSize, PlatformError};
 use winit::event::{ElementState, MouseScrollDelta, WindowEvent};
@@ -130,16 +130,17 @@ fn connect(ui: &ui::Editor) {
     ui.on_tool_clicked(|index| {
         with_editor(|e| {
             e.update(|s| {
-                s.canvas.finish();
                 s.canvas.toggle_tool(index);
+                view::load_fonts(&s.canvas, &e.ui.global::<ui::Fonts>());
             })
         })
     });
     ui.on_width_changed(|step| {
+        with_editor(|e| e.change_styles(|styles, tool| styles.step_width(tool, step)))
+    });
+    ui.on_font_changed(|family, bold, italic| {
         with_editor(|e| {
-            e.change_styles(|styles, tool| {
-                styles.change(tool, |style| style.width = style.width.saturating_add_signed(step))
-            })
+            e.change_styles(|styles, _| styles.set_font(Font { family: family.into(), bold, italic }))
         })
     });
     ui.on_color_picked(|fill, color| {
@@ -231,6 +232,16 @@ impl Editor {
                 WindowEvent::KeyboardInput { event, is_synthetic: false, .. }
                     if event.state == ElementState::Pressed =>
                 {
+                    let mut text_key = None;
+                    with_editor(|e| {
+                        if let Ok(s) = e.state.try_borrow() {
+                            text_key = keymap::typing_key(&e.keymap, &s.canvas, modifiers.get(), event);
+                        }
+                    });
+                    if let Some(key) = text_key {
+                        post(move |e| e.press_text_key(&key));
+                        return EventResult::PreventDefault;
+                    }
                     let mut action = None;
                     with_editor(|e| {
                         action = e.keymap.action(modifiers.get(), &event.logical_key, event.physical_key);
@@ -270,12 +281,29 @@ impl Editor {
             let Some(tool) = s.canvas.tool else { return };
             match kind {
                 0 => s.canvas.continue_to(s.cursor),
-                1 => s.canvas.press(tool, self.styles.borrow().get(tool), s.cursor, self.scale),
-                _ => s.canvas.finish(),
+                1 => {
+                    let styles = self.styles.borrow();
+                    s.canvas.press(tool, styles.get(tool), styles.font(), s.cursor, self.scale);
+                }
+                _ => {
+                    if let Some((style, font)) = s.canvas.release() {
+                        let mut styles = self.styles.borrow_mut();
+                        styles.change(tool, |s| *s = style);
+                        styles.set_font(font);
+                    }
+                }
             }
         });
         if kind == 2 {
             self.save_styles();
+        }
+    }
+
+    fn press_text_key(&self, key: &TextKey) {
+        let mut result = Ok(());
+        self.update(|s| result = actions::press_text_key(&mut s.canvas, key));
+        if let Err(e) = result {
+            self.show_status(&e, true);
         }
     }
 
@@ -303,7 +331,7 @@ impl Editor {
             }
             s.canvas.finish();
             s.busy = true;
-            (s.canvas.annotated().to_vec(), s.canvas.document().items().to_vec())
+            (s.canvas.annotated().to_vec(), s.canvas.document().items().cloned().collect())
         };
         self.show_status("", false);
         self.refresh();
@@ -386,7 +414,9 @@ impl Editor {
     fn change_styles(&self, change: impl FnOnce(&mut Styles, Tool)) {
         self.update(|s| {
             if let Some(tool) = s.canvas.tool {
-                change(&mut self.styles.borrow_mut(), tool);
+                let mut styles = self.styles.borrow_mut();
+                change(&mut styles, tool);
+                s.canvas.set_text_style(styles.get(tool), styles.font());
             }
         });
     }
@@ -490,6 +520,7 @@ impl Editor {
         }
         ui.set_layer(self.layer(s).unwrap_or_default());
         ui.set_tools(view::tools(&s.canvas, &self.styles.borrow()));
+        ui.set_cursor_shape(view::cursor_shape(&s.canvas, s.cursor));
         ui.set_unsaved(s.canvas.is_unsaved());
         ui.set_asking(s.asking);
     }

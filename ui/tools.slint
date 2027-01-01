@@ -1,3 +1,4 @@
+import { ListView } from "std-widgets.slint";
 import { Action, Shortcuts } from "toolbar.slint";
 
 export struct ToolState {
@@ -10,6 +11,11 @@ export struct ToolState {
     fill-color: color,
     can-undo: bool,
     can-redo: bool,
+    // Of the text tool
+    is-text: bool,
+    font: string,
+    bold: bool,
+    italic: bool,
 }
 
 // The drawing in progress, on its part of the picture; in physical pixels
@@ -30,7 +36,13 @@ export global ToolList {
         { icon: @image-url("icons/arrow.svg"), name: "Arrow" },
         { icon: @image-url("icons/rectangle.svg"), name: "Rectangle" },
         { icon: @image-url("icons/ellipse.svg"), name: "Ellipse" },
+        { icon: @image-url("icons/text.svg"), name: "Text" },
     ];
+}
+
+export global Fonts {
+    in property <[string]> names;
+    pure callback position(name: string) -> int;
 }
 
 export component IconButton inherits Rectangle {
@@ -59,12 +71,20 @@ export component IconButton inherits Rectangle {
 export component TextButton inherits Rectangle {
     in property <string> text;
     in property <bool> checked;
+    in property <bool> bold;
+    in property <bool> italic;
     callback clicked();
     width: max(22px, label.preferred-width + 12px);
     height: 22px;
     border-radius: 4px;
     background: touch.pressed ? #3daee980 : root.checked ? #3daee9b0 : touch.has-hover ? #3daee940 : #ffffff18;
-    label := Text { text: root.text; color: white; font-size: 12px; }
+    label := Text {
+        text: root.text;
+        color: white;
+        font-size: 12px;
+        font-weight: root.bold ? 700 : 400;
+        font-italic: root.italic;
+    }
     touch := TouchArea { clicked => { root.clicked(); } }
 }
 
@@ -119,10 +139,77 @@ component Palette inherits HorizontalLayout {
     TextButton { text: "More…"; clicked => { root.more(); } }
 }
 
+component FontButton inherits Rectangle {
+    in property <string> current;
+    callback picked(font: string);
+    property <length> row-height: 24px;
+    width: 200px;
+    height: 22px;
+    border-radius: 4px;
+    background: touch.pressed ? #3daee980 : touch.has-hover ? #3daee940 : #ffffff18;
+    Text {
+        x: 8px;
+        width: parent.width - 28px;
+        text: root.current;
+        color: white;
+        font-size: 12px;
+        overflow: elide;
+    }
+    Text { x: parent.width - 18px; text: "▾"; color: white; font-size: 12px; }
+    touch := TouchArea { clicked => { popup.show(); } }
+    Tooltip { text: @markdown("Font"); }
+    popup := PopupWindow {
+        // Moved into the window if there is no room
+        y: -self.height - 4px;
+        width: 260px;
+        height: 290px;
+        Rectangle {
+            background: #232629;
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: #ffffff30;
+            list := ListView {
+                x: 4px;
+                y: 4px;
+                width: parent.width - 8px;
+                height: parent.height - 8px;
+                init => {
+                    // Shows the current font in the middle
+                    self.content-y = -max(0px, min(
+                        Fonts.names.length * root.row-height - self.height,
+                        Fonts.position(root.current) * root.row-height - self.height / 2));
+                }
+                for name in Fonts.names: Rectangle {
+                    height: root.row-height;
+                    border-radius: 4px;
+                    background: root.current == name ? #3daee9b0 : row.has-hover ? #3daee940 : transparent;
+                    Text {
+                        x: 8px;
+                        width: parent.width - 16px;
+                        height: 100%;
+                        text: name;
+                        color: white;
+                        font-size: 12px;
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+                    row := TouchArea {
+                        clicked => {
+                            root.picked(name);
+                            popup.close();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // The options of the active tool
 export component ToolOptions inherits VerticalLayout {
     in property <ToolState> state;
     callback width-changed(step: int);
+    callback font-changed(family: string, bold: bool, italic: bool);
     callback color-picked(fill: bool, color: color);
     callback fill-cleared();
     callback more-colors(fill: bool);
@@ -139,15 +226,36 @@ export component ToolOptions inherits VerticalLayout {
                     accept
                 }
             }
-            Tooltip { text: @markdown("Line width (use the wheel)"); }
+            Tooltip { text: @markdown("\{root.state.is-text ? "Text size" : "Line width"} (use the wheel)"); }
         }
         TextButton { text: "+"; clicked => { root.width-changed(1); } }
         Rectangle { width: 8px; }
         Palette {
-            label: "Line";
+            label: root.state.is-text ? "Text" : "Line";
             current: root.state.line-color;
             picked(color) => { root.color-picked(false, color); }
             more => { root.more-colors(false); }
+        }
+    }
+    if root.state.is-text: HorizontalLayout {
+        alignment: start;
+        spacing: 2px;
+        FontButton {
+            current: root.state.font;
+            picked(font) => { root.font-changed(font, root.state.bold, root.state.italic); }
+        }
+        Rectangle { width: 6px; }
+        TextButton {
+            text: "B";
+            bold: true;
+            checked: root.state.bold;
+            clicked => { root.font-changed(root.state.font, !root.state.bold, root.state.italic); }
+        }
+        TextButton {
+            text: "I";
+            italic: true;
+            checked: root.state.italic;
+            clicked => { root.font-changed(root.state.font, root.state.bold, !root.state.italic); }
         }
     }
     if root.state.can-fill: HorizontalLayout {
@@ -183,6 +291,7 @@ export component Tools inherits Rectangle {
     callback action(action: Action);
     callback tool-clicked(tool: int);
     callback width-changed(step: int);
+    callback font-changed(family: string, bold: bool, italic: bool);
     callback color-picked(fill: bool, color: color);
     callback fill-cleared();
     callback more-colors(fill: bool);
@@ -219,6 +328,7 @@ export component Tools inherits Rectangle {
             padding: 6px;
             state: root.state;
             width-changed(step) => { root.width-changed(step); }
+            font-changed(family, bold, italic) => { root.font-changed(family, bold, italic); }
             color-picked(fill, color) => { root.color-picked(fill, color); }
             fill-cleared => { root.fill-cleared(); }
             more-colors(fill) => { root.more-colors(fill); }

@@ -9,9 +9,11 @@ mod document;
 mod item;
 mod render;
 mod styles;
+mod text;
 
-pub use canvas::Canvas;
+pub use canvas::{Canvas, Hover};
 pub use document::Document;
 pub use item::{Item, Modifiers, Rgb, Style, Tool};
 use render::{draw, layer, redraw};
 pub use styles::Styles;
+pub use text::{Direction, Font, TextKey, font_families};

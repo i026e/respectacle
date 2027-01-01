@@ -1,3 +1,4 @@
+use super::text::Text;
 use crate::geometry::{Point, Rect};
 use serde::{Deserialize, Serialize};
 
@@ -13,11 +14,19 @@ pub enum Tool {
     Arrow,
     Rectangle,
     Ellipse,
+    Text,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 6] =
-        [Tool::Freehand, Tool::Highlighter, Tool::Line, Tool::Arrow, Tool::Rectangle, Tool::Ellipse];
+    pub const ALL: [Tool; 7] = [
+        Tool::Freehand,
+        Tool::Highlighter,
+        Tool::Line,
+        Tool::Arrow,
+        Tool::Rectangle,
+        Tool::Ellipse,
+        Tool::Text,
+    ];
 
     pub fn has_fill(self) -> bool {
         matches!(self, Tool::Rectangle | Tool::Ellipse)
@@ -30,7 +39,7 @@ impl Tool {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Style {
-    /// Logical pixels.
+    /// Logical pixels. For text, the size of the letters.
     pub width: u32,
     pub color: Rgb,
     #[serde(default)]
@@ -68,6 +77,8 @@ pub struct Item {
     pub(super) from: Point2,
     pub(super) to: Point2,
     pub(super) segments: Vec<Segment>,
+    /// Only for the text tool; it reaches from `from` to `to`.
+    pub(super) text: Option<Text>,
 }
 
 impl Item {
@@ -83,6 +94,7 @@ impl Item {
             from: start,
             to: start,
             segments: Vec::new(),
+            text: None,
         }
     }
 
@@ -125,6 +137,14 @@ impl Item {
                 self.from =
                     if modifiers.center { (self.start.0 - dx, self.start.1 - dy) } else { self.start };
             }
+            Tool::Text => {}
+        }
+    }
+
+    /// Moves a text.
+    pub(super) fn translate(&mut self, dx: f32, dy: f32) {
+        for p in [&mut self.start, &mut self.from, &mut self.to] {
+            *p = (p.0 + dx, p.1 + dy);
         }
     }
 
@@ -144,10 +164,12 @@ impl Item {
             Tool::Rectangle | Tool::Ellipse => {
                 self.from.0 != self.to.0 && self.from.1 != self.to.1 && (self.width > 0.0 || self.fill.is_some())
             }
+            Tool::Text => self.text.as_ref().is_some_and(|t| !t.content.trim().is_empty()),
         }
     }
 
-    /// Everything the item can change, including the thickness of its lines.
+    /// Everything the item can change, including the thickness of its lines and letters that
+    /// reach over their edges.
     pub fn bounds(&self) -> Rect {
         let (mut left, mut top) = self.from;
         let (mut right, mut bottom) = self.from;

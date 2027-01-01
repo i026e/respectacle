@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 use std::{fs, thread};
 
+use crate::annotation::{Canvas, TextKey};
 use crate::config::{Config, Format};
 use crate::platform::WindowId;
 use crate::ui::Action;
@@ -11,6 +12,8 @@ use crate::{export, platform};
 use image::RgbaImage;
 
 const CLIPBOARD_ATTEMPTS: u32 = 10;
+/// Much more would not fit on a picture, and would block the window.
+const MAX_PASTED_CHARACTERS: usize = 10_000;
 const KEEP_TEMPORARY_FILES: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Blocks until the action is complete, including its dialog.
@@ -57,21 +60,57 @@ pub fn perform(
     }
 }
 
+/// Runs a key on the text that is being entered, including the keys that use the clipboard.
+pub fn press_text_key(canvas: &mut Canvas, key: &TextKey) -> Result<(), String> {
+    match key {
+        TextKey::Copy | TextKey::Cut => {
+            let Some(text) = canvas.selected_text() else { return Ok(()) };
+            with_clipboard(|c| c.set_text(text)).map_err(|e| format!("The text could not be copied: {e}"))?;
+            if *key == TextKey::Cut {
+                canvas.press_text_key(key);
+            }
+        }
+        TextKey::Paste => {
+            // Without text on the clipboard there is nothing to do
+            let text = with_clipboard(|c| c.get_text()).unwrap_or_default();
+            let text = pasted(&text);
+            if !text.is_empty() {
+                canvas.press_text_key(&TextKey::Insert(text));
+            }
+        }
+        _ => canvas.press_text_key(key),
+    }
+    Ok(())
+}
+
+fn pasted(text: &str) -> String {
+    let text = text.replace("\r\n", "\n").replace('\t', "    ");
+    text.chars().filter(|c| *c == '\n' || !c.is_control()).take(MAX_PASTED_CHARACTERS).collect()
+}
+
 fn copy(image: &RgbaImage) -> Result<(), String> {
-    let mut attempt = 1;
-    loop {
-        let data = arboard::ImageData {
+    with_clipboard(|c| {
+        c.set_image(arboard::ImageData {
             width: image.width() as usize,
             height: image.height() as usize,
             bytes: image.as_raw().into(),
-        };
-        match arboard::Clipboard::new().and_then(|mut c| c.set_image(data)) {
-            Ok(()) => return Ok(()),
+        })
+    })
+    .map_err(|e| format!("The screenshot could not be copied: {e}"))
+}
+
+/// Tries again while another program uses the clipboard.
+fn with_clipboard<T>(
+    mut f: impl FnMut(&mut arboard::Clipboard) -> Result<T, arboard::Error>,
+) -> Result<T, arboard::Error> {
+    let mut attempt = 1;
+    loop {
+        match arboard::Clipboard::new().and_then(|mut c| f(&mut c)) {
             Err(arboard::Error::ClipboardOccupied) if attempt < CLIPBOARD_ATTEMPTS => {
                 attempt += 1;
                 thread::sleep(Duration::from_millis(50));
             }
-            Err(e) => return Err(format!("The screenshot could not be copied: {e}")),
+            result => return result,
         }
     }
 }

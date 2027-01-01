@@ -58,6 +58,8 @@ export component Editor inherits Window {
     in property <int> picture-width;
     in property <int> picture-height;
     in property <Layer> layer;
+    // 0 cross, 6 text, 7 move
+    in property <int> cursor-shape;
 
     in property <float> zoom: 1;
     in property <string> status;
@@ -82,6 +84,7 @@ export component Editor inherits Window {
     callback action(action: Action);
     callback tool-clicked(tool: int);
     callback width-changed(step: int);
+    callback font-changed(family: string, bold: bool, italic: bool);
     callback color-picked(fill: bool, color: color);
     callback fill-cleared();
     callback more-colors(fill: bool);
@@ -200,7 +203,9 @@ export component Editor inherits Window {
                     visible-height: view.visible-height;
                 }
                 if root.tools.tool >= 0: TouchArea {
-                    mouse-cursor: MouseCursor.crosshair;
+                    mouse-cursor: root.cursor-shape == 6 ? MouseCursor.text
+                        : root.cursor-shape == 7 ? MouseCursor.move
+                        : MouseCursor.crosshair;
                     pointer-event(e) => {
                         if (e.kind == PointerEventKind.move) {
                             root.pointer(0, self.mouse-x, self.mouse-y);
@@ -227,6 +232,7 @@ export component Editor inherits Window {
                 if root.tools.tool >= 0: ToolOptions {
                     state: root.tools;
                     width-changed(step) => { root.width-changed(step); }
+                    font-changed(family, bold, italic) => { root.font-changed(family, bold, italic); }
                     color-picked(fill, color) => { root.color-picked(fill, color); }
                     fill-cleared => { root.fill-cleared(); }
                     more-colors(fill) => { root.more-colors(fill); }

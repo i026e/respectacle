@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::thread;
 use std::time::Duration;
 
-use crate::annotation::{Canvas, Document, Modifiers, Rgb, Style, Styles};
+use crate::annotation::{Canvas, Document, Font, Modifiers, Rgb, Styles, TextKey, Tool};
 use crate::config::Config;
 use crate::geometry::{Point, Rect};
 use crate::handoff::{Handoff, Header};
@@ -13,13 +13,13 @@ use crate::magnifier::magnify;
 use crate::platform::{self, OverlayWindow, Pixels};
 use crate::selection::{Hit, Selection, Side};
 use crate::ui::Action;
-use crate::{actions, export, hotkeys, settings, ui, view};
+use crate::{actions, export, hotkeys, keymap, settings, ui, view};
 use global_hotkey::GlobalHotKeyManager;
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
 use slint::{ComponentHandle, Image, PlatformError};
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, WindowEvent};
-use winit::keyboard::ModifiersState;
+use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 /// Logical pixels per arrow key press; with Shift it is one physical pixel.
 const ARROW_STEP: f32 = 15.0;
@@ -287,8 +287,17 @@ impl App {
                         match kind {
                             0 => s.canvas.continue_to(p),
                             _ if right_button => {}
-                            1 => s.canvas.press(tool, a.styles.borrow().get(tool), p, scale),
-                            _ => s.canvas.finish(),
+                            1 => {
+                                let styles = a.styles.borrow();
+                                s.canvas.press(tool, styles.get(tool), styles.font(), p, scale);
+                            }
+                            _ => {
+                                if let Some((style, font)) = s.canvas.release() {
+                                    let mut styles = a.styles.borrow_mut();
+                                    styles.change(tool, |s| *s = style);
+                                    styles.set_font(font);
+                                }
+                            }
                         }
                         return;
                     }
@@ -336,16 +345,24 @@ impl App {
                 a.update(|s| {
                     s.canvas.toggle_tool(index);
                     s.selection.stop_following();
+                    for panel in a.panels.borrow().iter() {
+                        view::load_fonts(&s.canvas, &panel.ui.global::<ui::Fonts>());
+                    }
                 })
             })
         });
         overlay.on_width_changed(|step| {
-            with_app(|a| a.change_style(|style| style.width = style.width.saturating_add_signed(step)))
+            with_app(|a| a.change_styles(|styles, tool| styles.step_width(tool, step)))
+        });
+        overlay.on_font_changed(|family, bold, italic| {
+            with_app(|a| a.change_styles(|styles, _| styles.set_font(Font { family: family.into(), bold, italic })))
         });
         overlay.on_color_picked(|fill, color| {
             with_app(|a| a.set_color(fill, [color.red(), color.green(), color.blue()]))
         });
-        overlay.on_fill_cleared(|| with_app(|a| a.change_style(|style| style.fill = None)));
+        overlay.on_fill_cleared(|| {
+            with_app(|a| a.change_styles(|styles, tool| styles.change(tool, |style| style.fill = None)))
+        });
         overlay.on_more_colors(move |fill| {
             // Posted because the dialog blocks the window that is still handling the click
             let _ = slint::invoke_from_event_loop(move || with_app(|a| a.choose_color(monitor, fill)));
@@ -369,6 +386,8 @@ impl App {
             native.cloak(true);
             window.set_visible(false);
             let mut modifiers = ModifiersState::empty();
+            // Esc has ended typing and is still held
+            let mut typing_ended = false;
             overlay.window().on_winit_window_event(move |_, event| {
                 match event {
                     WindowEvent::RedrawRequested => {
@@ -383,6 +402,21 @@ impl App {
                     WindowEvent::KeyboardInput { event, is_synthetic: false, .. }
                         if event.state == ElementState::Pressed =>
                     {
+                        let mut text_key = None;
+                        with_app(|a| {
+                            if let Ok(Some(s)) = a.session.try_borrow().as_deref() {
+                                text_key = keymap::typing_key(&a.keymap.borrow(), &s.canvas, modifiers, event);
+                            }
+                        });
+                        if let Some(key) = text_key {
+                            typing_ended = key == TextKey::Finish;
+                            let _ = slint::invoke_from_event_loop(move || with_app(|a| a.press_text_key(&key)));
+                            return EventResult::PreventDefault;
+                        }
+                        if typing_ended && event.repeat && event.logical_key == Key::Named(NamedKey::Escape) {
+                            return EventResult::PreventDefault;
+                        }
+                        typing_ended = false;
                         let mut action = None;
                         with_app(|a| action = a.keymap.borrow().action(modifiers, &event.logical_key, event.physical_key));
                         if let Some(action) = action {
@@ -391,6 +425,9 @@ impl App {
                             post_action(action);
                             return EventResult::PreventDefault;
                         }
+                    }
+                    WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Released => {
+                        typing_ended = false;
                     }
                     _ => {}
                 }
@@ -604,6 +641,14 @@ impl App {
         }
     }
 
+    fn press_text_key(&self, key: &TextKey) {
+        let mut result = Ok(());
+        self.update(|s| result = actions::press_text_key(&mut s.canvas, key));
+        if let Err(e) = result {
+            self.notify(&e);
+        }
+    }
+
     fn set_modifiers(&self, modifiers: Modifiers) {
         if let Some(s) = self.session.borrow_mut().as_mut() {
             s.canvas.set_modifiers(modifiers, s.cursor);
@@ -612,20 +657,18 @@ impl App {
     }
 
     /// Changes the options of the active tool.
-    fn change_style(&self, change: impl FnOnce(&mut Style)) {
+    fn change_styles(&self, change: impl FnOnce(&mut Styles, Tool)) {
         self.update(|s| {
             if let Some(tool) = s.canvas.tool {
-                self.styles.borrow_mut().change(tool, change);
+                let mut styles = self.styles.borrow_mut();
+                change(&mut styles, tool);
+                s.canvas.set_text_style(styles.get(tool), styles.font());
             }
         });
     }
 
     fn set_color(&self, fill: bool, color: Rgb) {
-        self.update(|s| {
-            if let Some(tool) = s.canvas.tool {
-                self.styles.borrow_mut().set_color(tool, fill, color);
-            }
-        });
+        self.change_styles(|styles, tool| styles.set_color(tool, fill, color));
     }
 
     /// Asks for a colour with the system's dialog, above the overlay of the monitor.
@@ -712,7 +755,7 @@ impl App {
             o.set_tools(tools.clone());
 
             if s.canvas.tool.is_some() {
-                o.set_cursor_shape(0);
+                o.set_cursor_shape(view::cursor_shape(&s.canvas, s.cursor));
             } else if !s.selection.is_dragging() {
                 o.set_cursor_shape(cursor_shape(s.selection.hit(s.cursor, scale)));
             }
@@ -746,7 +789,7 @@ fn place(window: &winit::window::Window, monitor: Rect) {
     let _ = window.request_inner_size(size_of(monitor));
 }
 
-/// Numbers used by `cursor-shape` in overlay.slint.
+/// Numbers used by `cursor-shape` in overlay.slint, while no tool is active.
 fn cursor_shape(hit: Hit) -> i32 {
     match hit {
         Hit::Outside => 0,

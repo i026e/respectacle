@@ -2,15 +2,22 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
-use super::{Rgb, Style, Tool};
+use super::{Font, Rgb, Style, Tool};
 use crate::config;
-
-const MAX_WIDTH: u32 = 99;
+use serde::{Deserialize, Serialize};
 
 /// The last width and colours of every tool, kept between starts.
 pub struct Styles {
-    styles: BTreeMap<Tool, Style>,
+    saved: Saved,
     changed: bool,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Saved {
+    #[serde(default)]
+    font: Font,
+    #[serde(flatten)]
+    styles: BTreeMap<Tool, Style>,
 }
 
 impl Styles {
@@ -21,11 +28,11 @@ impl Styles {
 
     /// Anything missing or unusable gets Spectacle's defaults.
     fn parse(text: &str) -> Self {
-        let mut styles: BTreeMap<Tool, Style> = toml::from_str(text).unwrap_or_default();
-        for (tool, style) in &mut styles {
-            style.width = style.width.clamp(min_width(*tool), MAX_WIDTH);
+        let mut saved: Saved = toml::from_str(text).unwrap_or_default();
+        for (tool, style) in &mut saved.styles {
+            style.width = valid_width(*tool, style.width);
         }
-        Self { styles, changed: false }
+        Self { saved, changed: false }
     }
 
     /// Writes the file if anything has changed.
@@ -34,7 +41,7 @@ impl Styles {
             return Ok(());
         }
         let Some(path) = path() else { return Ok(()) };
-        let text = toml::to_string(&self.styles).map_err(|e| e.to_string())?;
+        let text = toml::to_string(&self.saved).map_err(|e| e.to_string())?;
         path.parent()
             .map_or(Ok(()), fs::create_dir_all)
             .and_then(|()| fs::write(&path, text))
@@ -42,7 +49,31 @@ impl Styles {
     }
 
     pub fn get(&self, tool: Tool) -> Style {
-        self.styles.get(&tool).copied().unwrap_or_else(|| default_style(tool))
+        self.saved.styles.get(&tool).copied().unwrap_or_else(|| default_style(tool))
+    }
+
+    pub fn font(&self) -> &Font {
+        &self.saved.font
+    }
+
+    pub fn set_font(&mut self, font: Font) {
+        if self.saved.font != font {
+            self.saved.font = font;
+            self.changed = true;
+        }
+    }
+
+    /// Large text changes in larger steps.
+    pub fn step_width(&mut self, tool: Tool, direction: i32) {
+        self.change(tool, |style| {
+            let step = match style.width {
+                24..48 if tool == Tool::Text => 2,
+                48..100 if tool == Tool::Text => 4,
+                100.. if tool == Tool::Text => 10,
+                _ => 1,
+            };
+            style.width = style.width.saturating_add_signed(direction * step);
+        });
     }
 
     pub fn set_color(&mut self, tool: Tool, fill: bool, color: Rgb) {
@@ -59,9 +90,9 @@ impl Styles {
         let old = self.get(tool);
         let mut new = old;
         change(&mut new);
-        new.width = new.width.clamp(min_width(tool), MAX_WIDTH);
+        new.width = valid_width(tool, new.width);
         if new != old {
-            self.styles.insert(tool, new);
+            self.saved.styles.insert(tool, new);
             self.changed = true;
         }
     }
@@ -71,9 +102,12 @@ fn path() -> Option<PathBuf> {
     config::folder().map(|d| d.join("tools.toml"))
 }
 
-/// Shapes with a fill can do without an outline.
-fn min_width(tool: Tool) -> u32 {
-    if tool.has_fill() { 0 } else { 1 }
+fn valid_width(tool: Tool, width: u32) -> u32 {
+    match tool {
+        Tool::Text => width.clamp(6, 400),
+        // Shapes with a fill can do without an outline
+        _ => width.clamp(if tool.has_fill() { 0 } else { 1 }, 99),
+    }
 }
 
 fn default_style(tool: Tool) -> Style {
@@ -83,6 +117,7 @@ fn default_style(tool: Tool) -> Style {
         Tool::Highlighter => (20, [255, 255, 0], None),
         Tool::Rectangle => (2, [0, 0, 0], Some(RED)),
         Tool::Ellipse => (5, RED, None),
+        Tool::Text => (18, RED, None),
     };
     Style { width, color, fill }
 }
@@ -96,10 +131,20 @@ mod tests {
         let mut styles = Styles::parse("");
         styles.change(Tool::Rectangle, |s| s.fill = None);
         styles.change(Tool::Arrow, |s| s.width = 500);
-        let loaded = Styles::parse(&toml::to_string(&styles.styles).unwrap());
+        let font = Font { family: "Courier New".into(), bold: true, italic: false };
+        styles.set_font(font.clone());
+        let loaded = Styles::parse(&toml::to_string(&styles.saved).unwrap());
+        assert_eq!(*loaded.font(), font);
         assert_eq!(loaded.get(Tool::Rectangle).fill, None);
-        assert_eq!(loaded.get(Tool::Arrow).width, MAX_WIDTH);
+        assert_eq!(loaded.get(Tool::Arrow).width, 99);
         assert_eq!(loaded.get(Tool::Ellipse), default_style(Tool::Ellipse));
+    }
+
+    #[test]
+    fn files_from_before_the_text_tool_still_work() {
+        let styles = Styles::parse("[arrow]\nwidth = 7\ncolor = [1, 2, 3]");
+        assert_eq!(styles.get(Tool::Arrow), Style { width: 7, color: [1, 2, 3], fill: None });
+        assert_eq!(*styles.font(), Font::default());
     }
 
     #[test]

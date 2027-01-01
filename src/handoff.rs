@@ -100,20 +100,27 @@ impl Handoff {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::annotation::{Item, Modifiers, Style, Tool};
+    use crate::annotation::{Canvas, Font, Modifiers, Style, TextKey, Tool};
     use crate::geometry::Point;
 
     #[test]
     fn everything_arrives_unchanged() {
-        let mut document = Document::default();
+        let mut canvas = Canvas::new(Vec::new(), Vec::new(), Document::default());
         for tool in Tool::ALL {
             let style = Style { width: 3, color: [1, 2, 3], fill: Some([4, 5, 6]) };
-            let mut item = Item::new(tool, style, Point { x: -7, y: 3 }, 1.75);
-            item.continue_to(Point { x: 12, y: 40 }, Modifiers::default());
-            item.continue_to(Point { x: 15, y: 41 }, Modifiers { snap: true, center: true });
-            document.add(item);
+            canvas.press(tool, style, &Font::default(), Point { x: -7, y: 3 }, 1.75);
+            canvas.press_text_key(&TextKey::Insert("\"Two\"\nlines".into()));
+            canvas.continue_to(Point { x: 12, y: 40 });
+            canvas.set_modifiers(Modifiers { snap: true, center: true }, Point { x: 15, y: 41 });
+            canvas.continue_to(Point { x: 15, y: 41 });
+            canvas.finish();
+            canvas.set_modifiers(Modifiers::default(), Point::default());
         }
-        document.undo();
+        canvas.undo();
+        canvas.redo();
+        canvas.undo();
+        let document = canvas.document().clone();
+        assert!(document.can_undo() && document.can_redo());
         let mut picture = Pixels::new(3, 2);
         picture.make_mut_bytes().iter_mut().enumerate().for_each(|(i, b)| *b = i as u8);
         let area = Rect::new(-5, 1, 3, 2);

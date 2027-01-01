@@ -70,7 +70,7 @@ capture all monitors -> overlay on every monitor (frozen image)
 | Highlighter | stroke; `Shift` snaps |
 | Rectangle, Ellipse | stroke, fill, shadow; `Shift` constrains, `Ctrl` draws from the centre |
 | Pixelate, Blur | strength |
-| Text | font, colour, shadow |
+| Text | size, colour, font, bold, italic; shadow later |
 | Number | number, fill, font, shadow; increments automatically |
 
 It also has undo/redo and zoom. Each tool remembers its last settings.
@@ -171,7 +171,7 @@ Versions checked on 2026-12-31.
 | Clipboard | `arboard` 3.7 |
 | File dialogs | `rfd` 0.18 |
 | Vector drawing | `tiny-skia` 0.12 |
-| Text layout | `cosmic-text` 0.19 |
+| Text layout | `parley` 0.12 (already part of Slint), letter shapes from `skrifa` |
 | Image encoding | `image` 0.25 |
 | Config | `serde`, `toml`, `toml_edit`, `dirs` |
 | Local time for file names | `chrono` 0.4 |
@@ -284,7 +284,12 @@ Application icon, manifest, portable zip, README, licence notices, release build
 
 ### Phase 6a: text, standalone editor, portable switch
 
-- **Text:** entering text in both the overlay and the editor.
+- **Text (done):** entering text in both the overlay and the editor.
+  - Click to start. Enter adds a line; Esc or a click elsewhere ends typing and keeps the text.
+  - With the text tool, a click on a finished text changes it and dragging moves it. Both can be undone.
+  - While typing, `Ctrl+C` copies the selected text, or the picture if nothing is selected. `Ctrl+Z`
+    undoes typing first. Saving keeps the text.
+  - Limits: no input methods for Chinese, Japanese and Korean (pasting works), emoji have one colour.
 - **Standalone editor:** `respectacle-editor.exe` started on its own shows File > Open
   (`Ctrl+Shift+O`) to open a picture.
 - **Paste:** the editor accepts a picture from the clipboard. If a picture is already open, the pasted
@@ -297,6 +302,13 @@ Application icon, manifest, portable zip, README, licence notices, release build
 
 **Done when** text looks the same in the preview and the saved file, the editor can open and paste
 pictures without a screenshot, and the settings survive switching in both directions.
+
+### Phase 6b: interface in several languages
+
+- Everything the programs show can be translated: overlay, editor, settings, tray menu and messages.
+- Which languages, and how one is chosen, is still to confirm (section 10).
+
+**Done when** every text in both programs appears in the chosen language and fits its place.
 
 ### Phase 7: Linux
 
@@ -325,7 +337,7 @@ and overlay behaviour need a real Windows machine or VM.
 | Another tool owns the hotkey (Greenshot, OneDrive) | Show which hotkey failed and offer another |
 | A low-level hook misses keys when an elevated window has focus | Prefer `RegisterHotKey` |
 | File dialogs open behind the topmost overlay | Cloak the overlay while a dialog is open; show it again if the dialog is cancelled. "Open with" hides it completely, because the picker closes when it loses the focus |
-| Text looks different while typing and after export | Draw it with the export renderer; use the Slint input only for editing |
+| Text looks different while typing and after export | Same layout and renderer for both (done) |
 | GDI may return black for protected or exclusive-fullscreen content | Accept for now; add Windows Graphics Capture only if needed |
 
 ## 9. Reused source code
@@ -342,9 +354,8 @@ so that repository is needed from phase 3. Ported files keep their original copy
 
 ## 10. Still to confirm
 
-None of these blocks phase 0.
-
-1. `Ctrl+C` while text is selected in a text annotation: copy the text (proposed) or the image?
+1. Phase 6b: which languages come first?
+2. Phase 6b: follow the Windows language, with a choice in the settings (proposed)?
 
 ## 11. Known bugs
 

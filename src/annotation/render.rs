@@ -1,11 +1,15 @@
 use super::item::Segment;
+use super::text::{self, Typing};
 use super::{Item, Rgb, Tool};
 use crate::geometry::Rect;
 use crate::platform::Pixels;
 use slint::Rgba8Pixel;
 use tiny_skia::{
-    BlendMode, FillRule, LineCap, LineJoin, Paint, Path, PathBuilder, PixmapMut, Stroke, Transform,
+    BlendMode, FillRule, LineCap, LineJoin, Paint, Path, PathBuilder, PixmapMut, Stroke, StrokeDash,
+    Transform,
 };
+
+const ACCENT: Rgb = [61, 174, 233];
 
 /// Draws the item on the image that shows `area`.
 pub fn draw(item: &Item, image: &mut Pixels, area: Rect) {
@@ -52,6 +56,18 @@ fn draw_premultiplied(item: &Item, image: &mut Pixels, area: Rect) {
         ..Default::default()
     };
 
+    if item.tool == Tool::Text {
+        set_color(&mut paint, item.color);
+        let outlines = text::outlines(item);
+        if let Some(path) = outlines.letters {
+            target.fill_path(&path, &paint, FillRule::Winding, transform, None);
+        }
+        if let Some(path) = outlines.thickened {
+            let stroke = Stroke { width: item.width / 24.0, line_join: LineJoin::Round, ..Default::default() };
+            target.stroke_path(&path, &paint, &stroke, transform, None);
+        }
+        return;
+    }
     let Some(path) = outline(item) else { return };
     if let Some(fill) = item.fill {
         set_color(&mut paint, fill);
@@ -68,20 +84,62 @@ fn draw_premultiplied(item: &Item, image: &mut Pixels, area: Rect) {
 
 /// `part` of the image that shows `area`, with the item on it.
 pub fn layer(item: &Item, image: &Pixels, area: Rect, part: Rect) -> Pixels {
+    let mut pixels = crop(image, area, part);
+    draw(item, &mut pixels, part);
+    pixels
+}
+
+/// Like `layer`, for a text that is being entered: also shows the cursor, the selection and a frame.
+pub(super) fn typing_layer(typing: &Typing, image: &Pixels, area: Rect, part: Rect) -> Pixels {
+    let mut pixels = crop(image, area, part);
+    for selected in typing.selection() {
+        fill(&mut pixels, part, selected, ACCENT, 128);
+    }
+    draw(&typing.item, &mut pixels, part);
+    if let Some(cursor) = typing.cursor() {
+        fill(&mut pixels, part, cursor, typing.item.color, 255);
+    }
+    frame(&mut pixels, part, typing.frame(), typing.item.scale);
+    pixels
+}
+
+fn fill(image: &mut Pixels, area: Rect, rect: Rect, [r, g, b]: Rgb, opacity: u8) {
+    let (width, height) = (image.width(), image.height());
+    let Some(mut target) = PixmapMut::from_bytes(image.make_mut_bytes(), width, height) else { return };
+    let (x, y) = ((rect.x - area.x) as f32, (rect.y - area.y) as f32);
+    let Some(rect) = tiny_skia::Rect::from_xywh(x, y, rect.w as f32, rect.h as f32) else { return };
+    let mut paint = Paint::default();
+    paint.set_color_rgba8(r, g, b, opacity);
+    target.fill_rect(rect, &paint, Transform::identity(), None);
+}
+
+fn frame(image: &mut Pixels, area: Rect, rect: Rect, scale: f32) {
+    let (width, height) = (image.width(), image.height());
+    let Some(mut target) = PixmapMut::from_bytes(image.make_mut_bytes(), width, height) else { return };
+    let line = scale.round().max(1.0);
+    let (x, y) = ((rect.x - area.x) as f32 + line / 2.0, (rect.y - area.y) as f32 + line / 2.0);
+    let Some(rect) = tiny_skia::Rect::from_xywh(x, y, rect.w as f32 - line, rect.h as f32 - line) else { return };
+    let mut paint = Paint::default();
+    set_color(&mut paint, ACCENT);
+    let dash = StrokeDash::new(vec![4.0 * line, 3.0 * line], 0.0);
+    let stroke = Stroke { width: line, dash, ..Default::default() };
+    target.stroke_path(&PathBuilder::from_rect(rect), &paint, &stroke, Transform::identity(), None);
+}
+
+fn crop(image: &Pixels, area: Rect, part: Rect) -> Pixels {
     let mut pixels = Pixels::new(part.w as u32, part.h as u32);
     let left = (part.x - area.x) as usize;
     let rows = image.as_slice().chunks_exact(area.w as usize).skip((part.y - area.y) as usize);
     for (to, from) in pixels.make_mut_slice().chunks_exact_mut(part.w as usize).zip(rows) {
         to.copy_from_slice(&from[left..left + part.w as usize]);
     }
-    draw(item, &mut pixels, part);
     pixels
 }
 
 /// The original image with all items on it.
-pub fn redraw(items: &[Item], original: &Pixels, area: Rect) -> Pixels {
+pub fn redraw<'a>(items: impl IntoIterator<Item = &'a Item>, original: &Pixels, area: Rect) -> Pixels {
     let mut image = original.clone();
-    for item in items.iter().filter(|i| !i.bounds().intersection(&area).is_empty()) {
+    for item in items.into_iter().filter(|i| !i.bounds().intersection(&area).is_empty()) {
         draw(item, &mut image, area);
     }
     image
@@ -125,6 +183,7 @@ fn outline(item: &Item) -> Option<Path> {
                 path.push_rect(rect);
             }
         }
+        Tool::Text => return None,
     }
     path.finish()
 }
@@ -150,7 +209,7 @@ fn arrow_head(item: &Item) -> Option<Path> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::annotation::{Modifiers, Style};
+    use crate::annotation::{Font, Modifiers, Style, TextKey};
     use crate::geometry::Point;
 
     const AREA: Rect = Rect::new(-50, 10, 120, 90);
@@ -164,11 +223,16 @@ mod tests {
     }
 
     fn item(tool: Tool, fill: Option<Rgb>, points: &[(i32, i32)]) -> Item {
-        let style = Style { width: 5, color: [255, 0, 0], fill };
+        let style = Style { width: if tool == Tool::Text { 30 } else { 5 }, color: [255, 0, 0], fill };
         let point = |&(x, y)| Point { x, y };
         let mut item = Item::new(tool, style, point(&points[0]), 1.0);
         for p in &points[1..] {
             item.continue_to(point(p), Modifiers::default());
+        }
+        if tool == Tool::Text {
+            let mut typing = Typing::new(style, Font { bold: true, italic: true, ..Font::default() }, point(&points[0]), 1.0);
+            typing.key(&TextKey::Insert("Words on\nseveral lines, some outside".into()));
+            return typing.item;
         }
         item
     }

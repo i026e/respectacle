@@ -4,7 +4,8 @@ Screenshots and annotations for Windows, modelled on
 [KDE Spectacle](https://apps.kde.org/spectacle/).
 
 - Freezes the screen, then lets you select an area, a whole monitor or the active window.
-- Draws on the screenshot before you save it: freehand, highlighter, line, arrow, rectangle, ellipse.
+- Draws on the screenshot before you save it: freehand, highlighter, line, arrow, rectangle, ellipse,
+  text.
 - Has an editor window with zoom, using the same keys for saving and copying.
 - Needs no installation and sends nothing anywhere.
 

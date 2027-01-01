@@ -61,7 +61,7 @@ export component Overlay inherits Window {
     in property <bool> show-size;
     in property <bool> show-toolbar;
     in property <Shortcuts> shortcuts;
-    // 0 cross, 1 grab, 2 diagonal \, 3 diagonal /, 4 vertical, 5 horizontal
+    // 0 cross, 1 grab, 2 diagonal \, 3 diagonal /, 4 vertical, 5 horizontal, 6 text, 7 move
     in property <int> cursor-shape;
 
     in property <Layer> layer;
@@ -81,6 +81,7 @@ export component Overlay inherits Window {
     callback action(action: Action);
     callback tool-clicked(tool: int);
     callback width-changed(step: int);
+    callback font-changed(family: string, bold: bool, italic: bool);
     callback color-picked(fill: bool, color: color);
     callback fill-cleared();
     callback more-colors(fill: bool);
@@ -161,6 +162,8 @@ export component Overlay inherits Window {
             : root.cursor-shape == 3 ? MouseCursor.nesw-resize
             : root.cursor-shape == 4 ? MouseCursor.ns-resize
             : root.cursor-shape == 5 ? MouseCursor.ew-resize
+            : root.cursor-shape == 6 ? MouseCursor.text
+            : root.cursor-shape == 7 ? MouseCursor.move
             : MouseCursor.crosshair;
         pointer-event(e) => {
             if (e.kind == PointerEventKind.move) {
@@ -203,6 +206,7 @@ export component Overlay inherits Window {
             action(action) => { root.action(action); }
             tool-clicked(tool) => { root.tool-clicked(tool); }
             width-changed(step) => { root.width-changed(step); }
+            font-changed(family, bold, italic) => { root.font-changed(family, bold, italic); }
             color-picked(fill, color) => { root.color-picked(fill, color); }
             fill-cleared => { root.fill-cleared(); }
             more-colors(fill) => { root.more-colors(fill); }
